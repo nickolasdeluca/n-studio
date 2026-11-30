@@ -78,6 +78,9 @@ jobs:
             isql: /opt/firebird/bin/isql
             db: /var/lib/firebird/data/fixture.fdb
             seeds: 00-fixture.sql 10-fb3.sql 20-fb4.sql
+            # The app's own live tests too, on one version: they need the UI
+            # built and Tauri's Linux libraries, which the others do without
+            app: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -88,6 +91,24 @@ jobs:
 
       # Build while the server starts.
       - run: cargo build -p fb-probe --bin fb-probe && cargo test --no-run -p fb-core -p fb-meta
+
+      - uses: actions/setup-node@v4
+        if: matrix.app
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Tauri's Linux dependencies
+        if: matrix.app
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+      # The backend embeds ui/dist
+      - name: Build the app's tests
+        if: matrix.app
+        run: |
+          (cd ui && npm ci && npm run build)
+          cargo test --no-run -p n-studio
 
       - name: Wait for the fixture database
         run: |
@@ -135,6 +156,20 @@ jobs:
           FB_FIXTURE: "1"
         timeout-minutes: 5
         run: cargo test -p fb-core -p fb-meta --test live
+
+      # The app's tests that reach a server: a result's rows scripted and run
+      # back into the fixture, the object tabs, the grants, the agent's tools
+      - name: App live tests
+        if: matrix.app
+        env:
+          FB_HOST: localhost
+          FB_PORT: ${{ matrix.port }}
+          FB_DB: ${{ matrix.db }}
+          FB_USER: SYSDBA
+          FB_PASS: masterkey
+          FB_FIXTURE: "1"
+        timeout-minutes: 10
+        run: cargo test -p n-studio
 
       - name: Server log
         if: failure()
