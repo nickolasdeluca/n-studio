@@ -417,6 +417,13 @@ fn write_inserts(
     if let Some(bad) = columns.iter().find(|c| c.index >= cols) {
         return Err(AppError::Invalid { message: format!("The result has no column {}.", bad.index) });
     }
+    // A select of a computed column names its table, which makes the value itself
+    let shape = fb_meta::inserts::insert_shape(&set.conn, table)?;
+    let columns: Vec<&InsertColumn> = columns.iter().filter(|c| shape.columns.contains(&c.name)).collect();
+    if columns.is_empty() {
+        let message = format!("No column of the result is one an INSERT into {table} gives a value.");
+        return Err(AppError::Invalid { message });
+    }
     if row.is_none() {
         set.fetch(usize::MAX)?;
     }
@@ -482,7 +489,8 @@ fn write_inserts(
         if list.is_empty() {
             line.push_str(&format!("INSERT INTO {name} DEFAULT VALUES;\n"));
         } else {
-            line.push_str(&format!("INSERT INTO {name} ({}) VALUES ({});\n", list.join(", "), values.join(", ")));
+            let (list, values) = (list.join(", "), values.join(", "));
+            line.push_str(&format!("INSERT INTO {name} ({list}){} VALUES ({values});\n", shape.overriding));
         }
         sink.write_all(line.as_bytes()).map_err(write)?;
         bytes += line.len();

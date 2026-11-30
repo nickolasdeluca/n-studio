@@ -40,6 +40,33 @@ fn written_columns(table: &Table) -> Vec<&Column> {
     table.columns.iter().filter(|c| c.computed.is_none() && !c.data_type.is_array()).collect()
 }
 
+/// ` OVERRIDING SYSTEM VALUE` when one of `columns` is GENERATED ALWAYS,
+/// which takes a value only when told to
+fn overriding(columns: &[&Column]) -> &'static str {
+    if columns.iter().any(|c| c.identity.as_ref().is_some_and(|i| i.always)) {
+        " OVERRIDING SYSTEM VALUE"
+    } else {
+        ""
+    }
+}
+
+/// What an INSERT into a table takes, for rows that come from elsewhere
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InsertShape {
+    /// The columns it gives a value, as the table names them
+    pub columns: Vec<String>,
+    /// What goes between the column list and VALUES
+    pub overriding: &'static str,
+}
+
+/// What an INSERT into `table_name` takes: a result's columns that are not
+/// among `columns` (computed ones, arrays) are the server's to make
+pub fn insert_shape(conn: &Connection, table_name: &str) -> Result<InsertShape> {
+    let table = table(conn, table_name)?;
+    let columns = written_columns(&table);
+    Ok(InsertShape { columns: columns.iter().map(|c| c.name.clone()).collect(), overriding: overriding(&columns) })
+}
+
 /// `WHERE …` for the one row a grid shows, from its cells as the grid shows
 /// them. By the table's key when it has one; otherwise by every column a
 /// value can be compared in, and the first row that matches: two rows equal
@@ -101,12 +128,7 @@ pub fn inserts(
     }
     let name = quote(&table.name, ctx.dialect);
     let list: Vec<String> = columns.iter().map(|c| quote(&c.name, ctx.dialect)).collect();
-    // GENERATED ALWAYS takes a value only when told to
-    let overriding = if columns.iter().any(|c| c.identity.as_ref().is_some_and(|i| i.always)) {
-        " OVERRIDING SYSTEM VALUE"
-    } else {
-        ""
-    };
+    let overriding = overriding(&columns);
     let mut select = format!("SELECT {} FROM {name}", list.join(", "));
     if let Some(cells) = row {
         select =
