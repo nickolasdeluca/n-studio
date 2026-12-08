@@ -693,10 +693,18 @@ is defined in the Firebird crates.
   password is kept in the keychain, as for Firebird.
 - **Editor transactions:** read committed, repeatable read or serializable,
   read-only or not; lock wait becomes `SET LOCAL lock_timeout`. There is no
-  commit or rollback retaining: the capability says so and the toolbar hides
-  them. An error aborts a PostgreSQL transaction, so every statement runs
-  under a savepoint and a failure rolls back to it. The editor's transaction
-  survives an error, as it does on Firebird.
+  commit or rollback retaining: the capability says so, and the backend
+  refuses them. An error aborts a PostgreSQL transaction, so every statement
+  runs under a savepoint and a failure rolls back to it. The editor's
+  transaction survives an error, as it does on Firebird.
+- **A connection per editor transaction.** A Firebird attachment runs many
+  transactions at once; a PostgreSQL connection runs one. Each editor's
+  transaction gets a connection of its own (a *lane*: a thread holding the
+  client and the open transaction), and the registration's connection is
+  left for the catalog. Two idle lanes are kept for the next transactions.
+  Cancel stops what any of the registration's lanes is running. Statements
+  that refuse a transaction block (`VACUUM`, `CREATE DATABASE`) run on the
+  catalog's connection, committed as they end.
 - **Results:** a portal in the editor's transaction, fetched a page at a
   time, like a Firebird cursor. The driver reads values in binary. Types the
   grid has no editor for (json, uuid, inet, interval, arrays, ranges,
@@ -707,7 +715,8 @@ is defined in the Firebird crates.
   user asks, since it runs the statement), times measured around the calls,
   and reads and writes by table from `pg_stat_xact_user_tables` diffed
   before and after. That view is the transaction's own, as Firebird's
-  per-table counters are the attachment's.
+  per-table counters are the attachment's. PostgreSQL has no pages or memory
+  of one statement to count: the tab leaves those out.
 - **Explorer and metadata:** read from `pg_catalog`, with **schemas** as a
   level between the database and the kinds. Inside a schema: tables, views,
   materialized views, functions, procedures, sequences, types (enums,

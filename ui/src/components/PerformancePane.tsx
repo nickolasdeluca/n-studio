@@ -6,6 +6,7 @@ import type { EditorTab } from "../editors";
 import { t } from "../i18n";
 import { summarize, type Finding, type PerfSummary } from "../perf";
 import { sources } from "../sqlScope";
+import { useStore } from "../store";
 import { Empty } from "./Results";
 
 const card = "rounded-md border border-line bg-panel";
@@ -60,6 +61,9 @@ const FETCH = "var(--chart-2)";
 
 export function PerformancePane({ tab }: { tab: EditorTab }) {
   const outcome = tab.outcome;
+  // PostgreSQL counts what a statement did by table only: it has no pages
+  // or memory of one statement to show
+  const pages = useStore((s) => s.servers[tab.registration]?.engine) !== "postgres";
   const summary = useMemo(() => {
     if (!outcome) return null;
     const { executed, result } = outcome;
@@ -121,17 +125,21 @@ export function PerformancePane({ tab }: { tab: EditorTab }) {
                   : t("in {n} table(s)", { n: summary.tables.length })
               }
             />
-            <Tile
-              label={t("Pages touched")}
-              value={n(perf.fetches)}
-              noteTone={perf.reads === 0 ? "text-ok" : perf.reads >= 100 ? "text-warn" : undefined}
-              note={
-                perf.reads === 0
-                  ? t("all from the cache, none from disk")
-                  : t("{n} read from disk, {share}% from the cache", { n: n(perf.reads), share: ((summary.cached ?? 0) * 100).toFixed(1) })
-              }
-            />
-            <Tile label={t("Pages written")} value={n(perf.writes)} note={t("{n} changed in the cache", { n: n(perf.marks) })} />
+            {pages && (
+              <>
+                <Tile
+                  label={t("Pages touched")}
+                  value={n(perf.fetches)}
+                  noteTone={perf.reads === 0 ? "text-ok" : perf.reads >= 100 ? "text-warn" : undefined}
+                  note={
+                    perf.reads === 0
+                      ? t("all from the cache, none from disk")
+                      : t("{n} read from disk, {share}% from the cache", { n: n(perf.reads), share: ((summary.cached ?? 0) * 100).toFixed(1) })
+                  }
+                />
+                <Tile label={t("Pages written")} value={n(perf.writes)} note={t("{n} changed in the cache", { n: n(perf.marks) })} />
+              </>
+            )}
           </>
         )}
       </div>
@@ -218,7 +226,7 @@ export function PerformancePane({ tab }: { tab: EditorTab }) {
         )}
       </div>
 
-      {perf && (
+      {perf && pages && (
         <div className="flex shrink-0 flex-wrap gap-x-5 gap-y-1 text-muted tabular-nums">
           <span>{t("The server while it ran")}</span>
           <span>

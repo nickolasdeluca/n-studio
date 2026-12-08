@@ -619,6 +619,8 @@ export const ptBR: Record<string, string> = {
   "none inserted, updated or deleted": "nenhuma inserida, alterada ou excluída",
   "Records read": "Registros lidos",
   "in {n} table(s)": "em {n} tabela(s)",
+  "{n} for each row returned": "{n} por linha retornada",
+  "{n} for each row changed": "{n} por linha alterada",
   "Pages touched": "Páginas acessadas",
   "all from the cache, none from disk": "todas do cache, nenhuma do disco",
   "{n} read from disk, {share}% from the cache": "{n} lidas do disco, {share}% do cache",
@@ -1025,6 +1027,8 @@ export const ptBR: Record<string, string> = {
   "Read Committed (No Rec Version)": "Read Committed (No Rec Version)",
   "Snapshot": "Snapshot",
   "Snapshot Table Stability": "Snapshot Table Stability",
+  "Repeatable Read": "Repeatable Read",
+  "Serializable": "Serializable",
 
   // src/executive.ts
   "line {n}": "linha {n}",

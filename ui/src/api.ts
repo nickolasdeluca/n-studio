@@ -130,7 +130,15 @@ export function errorText(e: unknown): string {
 
 // The SQL editor
 
-export type Isolation = "read_committed" | "read_committed_no_rec_version" | "snapshot" | "snapshot_table_stability";
+/** Firebird's levels, as IBExpert names them, and PostgreSQL's; each engine
+ *  takes only its own */
+export type Isolation =
+  | "read_committed"
+  | "read_committed_no_rec_version"
+  | "snapshot"
+  | "snapshot_table_stability"
+  | "repeatable_read"
+  | "serializable";
 export type LockWait = { mode: "wait" } | { mode: "no_wait" } | { mode: "timeout"; seconds: number };
 
 export interface TxOptions {

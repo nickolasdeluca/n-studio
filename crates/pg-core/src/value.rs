@@ -260,6 +260,11 @@ fn array_item(text: &str) -> String {
     }
 }
 
+/// A row's values, each read as its type is
+pub(crate) fn row_values(row: &postgres::Row) -> crate::Result<Vec<Value>> {
+    (0..row.len()).map(|i| row.try_get::<_, Cell>(i).map(|c| c.0).map_err(Into::into)).collect()
+}
+
 /// A value as the server would read it back as text
 pub(crate) fn text_of(value: &Value) -> String {
     match value {
