@@ -12,13 +12,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
-use crate::editor::{
-    BlobContent, CursorId, ExecuteOptions, Executed, Fetched, Performance, StatementType, TxEnd, TxId,
-    TxOptions,
+use db_types::{
+    BlobContent, ColumnInfo, CursorId, ExecuteOptions, Executed, Fetched, Performance, StatementType, TxEnd, TxId,
+    TxOptions, Value,
 };
+
 use crate::error::{Error, Result};
 use crate::params::{charset_by_name, ConnectParams, Dialect};
-use db_types::{ColumnInfo, Value};
 
 /// A live attachment, driven by its own thread. Dropping it detaches.
 pub struct Connection {
@@ -425,7 +425,7 @@ impl Actor {
     }
 
     fn begin(&mut self, options: TxOptions) -> Result<TxId> {
-        let tr = self.cli.begin_transaction(&mut self.db, options.into())?;
+        let tr = self.cli.begin_transaction(&mut self.db, crate::editor::tx_config(options)?)?;
         let id = self.id();
         self.transactions.insert(id, tr);
         Ok(id)
@@ -478,7 +478,7 @@ impl Actor {
         let started = Instant::now();
         let (stmt_type, mut stmt) = self.cli.prepare_statement(&mut self.db, tr, self.dialect, sql)?;
         let prepare_ms = ms(started);
-        let statement_type = StatementType::from(stmt_type);
+        let statement_type = crate::editor::statement_type(stmt_type);
 
         let refuse = |message: &str| Error::Client { message: message.to_string() };
         let early = match statement_type {
@@ -546,7 +546,7 @@ impl Actor {
                 return Err(e);
             }
         };
-        let records = stmt.records().into();
+        let records = crate::editor::records(stmt.records());
 
         let mut executed = Executed {
             statement_type,
@@ -679,7 +679,7 @@ impl Actor {
                 .collect();
         }
         let relations = &self.relations;
-        Ok(Performance::between(before, &after, |id| {
+        Ok(crate::editor::performance_between(before, &after, |id| {
             relations.get(&id).cloned().unwrap_or_else(|| format!("relation {id}"))
         }))
     }
