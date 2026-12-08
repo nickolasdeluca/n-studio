@@ -23,8 +23,25 @@ export interface FirebirdRegistration {
   auth: Auth;
 }
 
-/** One per engine; Firebird is the only one so far */
-export type Registration = FirebirdRegistration;
+/** libpq's: whether the connection is encrypted, and the certificate checked */
+export type SslMode = "disable" | "prefer" | "require" | "verify-full";
+
+export interface PostgresRegistration {
+  engine: "postgres";
+  id: string;
+  name: string;
+  folder: string[];
+  savePassword: boolean;
+  host: string;
+  port: number;
+  /** The database's name on the server */
+  database: string;
+  user: string;
+  sslMode: SslMode;
+}
+
+/** One per engine */
+export type Registration = FirebirdRegistration | PostgresRegistration;
 
 /** What a connection's engine can do; the UI hides what it cannot */
 export interface Capabilities {
@@ -37,8 +54,10 @@ export interface Capabilities {
   retaining: boolean;
 }
 
-/** A connected registration's server */
-export interface ServerInfo {
+/** A connected registration's server, in its engine's own terms */
+export type ServerInfo = FirebirdServer | PostgresServer;
+
+export interface FirebirdServer {
   engine: "firebird";
   capabilities: Capabilities;
   engine_version: string;
@@ -49,6 +68,17 @@ export interface ServerInfo {
   page_size: number;
   dialect: number;
   charset: string;
+}
+
+export interface PostgresServer {
+  engine: "postgres";
+  capabilities: Capabilities;
+  engine_version: string;
+  major: number;
+  minor: number;
+  database: string;
+  user: string;
+  encoding: string;
 }
 
 export type RegistrationView = Registration & { server: ServerInfo | null };
@@ -273,7 +303,7 @@ export interface FormatStyle {
 export interface IbexpertFound {
   databases: {
     /** Not saved yet, under the folders IBExpert's explorer has it in */
-    registration: Registration;
+    registration: FirebirdRegistration;
     /** The same server, port and database are registered here already */
     registered: boolean;
     /** IBExpert's character set, when this app cannot connect with it */
@@ -1285,5 +1315,6 @@ export const SHARE_ROWS = 1000;
 export const SHARE_CHARS = 400_000;
 
 export function serverSummary(s: ServerInfo): string {
+  if (s.engine === "postgres") return `PostgreSQL ${s.engine_version} · ${s.encoding}`;
   return `Firebird ${s.engine_version} · ODS ${s.ods_major}.${s.ods_minor} · dialect ${s.dialect} · ${s.charset}`;
 }

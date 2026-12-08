@@ -32,9 +32,9 @@ learned from a real database into the repository, anonymize it**:
 ## Real databases are read-only
 
 Tools and tests connecting to a server named by the `FB_*` / `FIREBIRD_*`
-variables use read-only transactions and never run DDL or DML. Anything that
-writes belongs to the docker fixture (`docker/seed`), and tests that need it
-check `FB_FIXTURE=1`.
+or `PG_*` variables use read-only transactions and never run DDL or DML.
+Anything that writes belongs to the docker fixtures (`docker/seed`), and
+tests that need them check `FB_FIXTURE=1` or `PG_FIXTURE=1`.
 
 ## Commits
 

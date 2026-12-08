@@ -734,6 +734,15 @@ export const ptBR: Record<string, string> = {
   "Database file or alias": "Arquivo ou alias do banco",
   "As the server sees it: a path on the server, or an alias from its databases.conf.":
     "Como o servidor o vê: um caminho no servidor, ou um alias do databases.conf dele.",
+  "Engine": "Motor",
+  "Its name on the server.": "O nome dele no servidor.",
+  "Encryption": "Criptografia",
+  "Prefer and Require do not check the server's certificate; Verify full checks it against the system's.":
+    "Prefer e Require não conferem o certificado do servidor; Verify full o confere com os do sistema.",
+  "Disable": "Desligada",
+  "Prefer": "Prefer",
+  "Require": "Require",
+  "Verify full": "Verify full",
   "Name in the explorer": "Nome no explorador",
   "One inside another: Customers / North": "Uma dentro da outra: Clientes / Norte",
   "Customers / North": "Clientes / Norte",

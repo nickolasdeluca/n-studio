@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fb_core::{AuthPlugin, ConnectParams, Dialect};
+use pg_core::SslMode;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
@@ -32,6 +33,32 @@ pub struct Registration {
 #[serde(tag = "engine", rename_all = "snake_case")]
 pub enum Engine {
     Firebird(FirebirdSettings),
+    Postgres(PostgresSettings),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostgresSettings {
+    pub host: String,
+    pub port: u16,
+    /// The database's name on the server
+    pub database: String,
+    pub user: String,
+    #[serde(default)]
+    pub ssl_mode: SslMode,
+}
+
+impl PostgresSettings {
+    pub fn connect_params(&self, password: String) -> pg_core::ConnectParams {
+        pg_core::ConnectParams {
+            host: self.host.trim().to_string(),
+            port: self.port,
+            database: self.database.trim().to_string(),
+            user: self.user.trim().to_string(),
+            password,
+            ssl_mode: self.ssl_mode,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +106,14 @@ impl FirebirdSettings {
 }
 
 impl Registration {
+    /// Its Firebird settings, if it is a Firebird database
+    pub fn firebird(&self) -> Option<&FirebirdSettings> {
+        match &self.engine {
+            Engine::Firebird(settings) => Some(settings),
+            _ => None,
+        }
+    }
+
     /// What is wrong with it, for the dialog to show before saving
     pub fn validate(&self) -> AppResult<()> {
         let invalid = |message: &str| Err(AppError::Invalid { message: message.into() });
@@ -98,6 +133,17 @@ impl Registration {
                 }
                 if !fb_core::charset_names().any(|c| c == fb.charset) {
                     return invalid("Pick a connection character set.");
+                }
+            }
+            Engine::Postgres(pg) => {
+                if pg.database.trim().is_empty() {
+                    return invalid("Enter the database name.");
+                }
+                if pg.host.trim().is_empty() {
+                    return invalid("Enter the server host.");
+                }
+                if pg.user.trim().is_empty() {
+                    return invalid("Enter the user name.");
                 }
             }
         }
@@ -376,12 +422,31 @@ mod tests {
     }
 
     #[test]
+    fn a_postgres_registration_reads_as_the_ui_writes_it() {
+        let json = r#"{"engine":"postgres","id":"","name":"Shop","folder":[],"savePassword":false,
+            "host":"db","port":5432,"database":"shop","user":"app","sslMode":"verify-full"}"#;
+        let r: Registration = serde_json::from_str(json).unwrap();
+        let Engine::Postgres(pg) = &r.engine else { panic!("{r:?}") };
+        assert_eq!(pg.ssl_mode, SslMode::VerifyFull);
+        assert!(r.validate().is_ok());
+        assert!(r.firebird().is_none());
+        // Written back the same way
+        let back = serde_json::to_value(&r).unwrap();
+        assert_eq!(back["engine"], "postgres");
+        assert_eq!(back["sslMode"], "verify-full");
+        // Without one, it encrypts when the server offers
+        let r: Registration = serde_json::from_str(&json.replace(r#","sslMode":"verify-full""#, "")).unwrap();
+        let Engine::Postgres(pg) = &r.engine else { panic!() };
+        assert_eq!(pg.ssl_mode, SslMode::Prefer);
+    }
+
+    #[test]
     fn rejects_an_incomplete_registration() {
         let mut r = sample();
         r.name = "  ".into();
         assert!(matches!(r.validate(), Err(AppError::Invalid { .. })));
         let mut r = sample();
-        let Engine::Firebird(fb) = &mut r.engine;
+        let Engine::Firebird(fb) = &mut r.engine else { unreachable!() };
         fb.charset = "NONE".into();
         assert!(matches!(r.validate(), Err(AppError::Invalid { .. })));
     }

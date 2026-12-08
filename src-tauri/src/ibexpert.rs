@@ -125,7 +125,7 @@ fn registration(text: &str) -> Option<(Registration, Option<String>)> {
 }
 
 fn same_database(a: &Registration, b: &Registration) -> bool {
-    let (Engine::Firebird(a), Engine::Firebird(b)) = (&a.engine, &b.engine);
+    let (Some(a), Some(b)) = (a.firebird(), b.firebird()) else { return false };
     a.port == b.port
         && a.host.trim().eq_ignore_ascii_case(b.host.trim())
         && a.database.trim().eq_ignore_ascii_case(b.database.trim())
@@ -295,8 +295,7 @@ mod tests {
     }
 
     fn settings(r: &Registration) -> &FirebirdSettings {
-        let Engine::Firebird(settings) = &r.engine;
-        settings
+        r.firebird().expect("a Firebird registration")
     }
 
     const SALES: &str = "DBType=0\r\nSrvType=1\r\nSrvName=db.example/3051\r\nProtocol=0\r\nDBName=C:\\data\\Sales.FDB\r\n\

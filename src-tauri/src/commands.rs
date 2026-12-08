@@ -323,7 +323,8 @@ pub fn disconnect(state: State<'_, AppState>, id: String) {
 #[tauri::command]
 pub async fn explorer_tree(app: AppHandle, id: String) -> AppResult<Vec<TreeKind>> {
     blocking(app, move |state| {
-        let conn = state.firebird(&id)?;
+        // PostgreSQL's catalog is read from step 6 of M13 on
+        let Session::Firebird { conn, .. } = state.session(&id)? else { return Ok(Vec::new()) };
         Ok(fb_meta::counts(&conn)?
             .into_iter()
             .map(|(kind, count)| TreeKind { kind, label: kind.label(), singular: kind.singular(), count })
@@ -335,7 +336,7 @@ pub async fn explorer_tree(app: AppHandle, id: String) -> AppResult<Vec<TreeKind
 #[tauri::command]
 pub async fn object_list(app: AppHandle, id: String, kind: ObjectKind) -> AppResult<Vec<DbObject>> {
     blocking(app, move |state| {
-        let conn = state.firebird(&id)?;
+        let Session::Firebird { conn, .. } = state.session(&id)? else { return Ok(Vec::new()) };
         Ok(fb_meta::objects(&conn, kind)?)
     })
     .await
@@ -345,7 +346,7 @@ pub async fn object_list(app: AppHandle, id: String, kind: ObjectKind) -> AppRes
 #[tauri::command]
 pub async fn completion_catalog(app: AppHandle, id: String) -> AppResult<fb_meta::complete::Catalog> {
     blocking(app, move |state| {
-        let conn = state.firebird(&id)?;
+        let Session::Firebird { conn, .. } = state.session(&id)? else { return Ok(Default::default()) };
         Ok(fb_meta::complete::catalog(&conn)?)
     })
     .await
@@ -358,5 +359,42 @@ pub(crate) fn open(registration: &Registration, password: String) -> AppResult<S
             let conn = Connection::open(&params)?;
             Ok(Session::Firebird { conn: Arc::new(conn), params })
         }
+        Engine::Postgres(settings) => {
+            let params = settings.connect_params(password);
+            let conn = pg_core::Connection::open(&params)?;
+            Ok(Session::Postgres { conn: Arc::new(conn), params })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::PostgresSettings;
+
+    /// Against the PostgreSQL server `PG_*` names; skipped without one
+    #[test]
+    fn a_postgres_registration_opens_a_postgres_session() {
+        let Some(params) = pg_core::ConnectParams::from_env() else { return };
+        let registration = Registration {
+            id: "pg".into(),
+            name: "pg".into(),
+            folder: vec![],
+            save_password: false,
+            engine: Engine::Postgres(PostgresSettings {
+                host: params.host.clone(),
+                port: params.port,
+                database: params.database.clone(),
+                user: params.user.clone(),
+                ssl_mode: params.ssl_mode,
+            }),
+        };
+        let session = open(&registration, params.password.clone()).expect("connect");
+        assert!(session.firebird().is_err(), "what only Firebird has is refused");
+        let view = serde_json::to_value(session.view()).unwrap();
+        assert_eq!(view["engine"], "postgres");
+        assert_eq!(view["database"], params.database.as_str());
+        assert_eq!(view["capabilities"]["services"], false);
+        assert!(view["engine_version"].as_str().is_some_and(|v| !v.is_empty()));
     }
 }

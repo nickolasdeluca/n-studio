@@ -41,6 +41,20 @@ impl AppError {
     }
 }
 
+impl From<pg_core::Error> for AppError {
+    fn from(e: pg_core::Error) -> Self {
+        match e {
+            // The SQLSTATE stays in the message: the UI's code is Firebird's
+            pg_core::Error::Server { sqlstate, message } => {
+                AppError::Server { sqlcode: 0, message: format!("{message}\nSQLSTATE: {sqlstate}") }
+            }
+            pg_core::Error::Network { message } => AppError::Network { message },
+            pg_core::Error::Client { message } => AppError::Connection { message },
+            pg_core::Error::Closed => AppError::Connection { message: "The connection is closed.".into() },
+        }
+    }
+}
+
 impl From<fb_core::Error> for AppError {
     fn from(e: fb_core::Error) -> Self {
         match e {
