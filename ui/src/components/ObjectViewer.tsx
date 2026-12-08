@@ -16,11 +16,11 @@ import { nextSort, sortedOrder, type GridSort } from "../gridSort";
 import { openEditor, openObject } from "../dock";
 import { useEditors } from "../editors";
 import { catalogCompletion, completionList } from "../complete";
-import { editorLook, firebirdSql } from "../firebird";
+import { editorLook } from "../firebird";
 import { t } from "../i18n";
 import { Icon, kindColor } from "../icons";
 import { editorKeys, useKeys, withKey } from "../keys";
-import { textKeymap, textKeys } from "../sqlView";
+import { sqlLanguage, textKeymap, textKeys } from "../sqlView";
 import { useStore } from "../store";
 import { editCount, noEdits, toChanges, type RowEdits } from "../rowEdits";
 import { typed } from "../selectEdit";
@@ -354,7 +354,7 @@ function SqlText({ viewer, text, editable }: { viewer: Viewer; text: string; edi
           bracketMatching(),
           closeBrackets(),
           completionList,
-          catalogCompletion(() => viewer.registration),
+          catalogCompletion(() => viewer.registration, sqlLanguage(viewer.registration).language),
           highlightSelectionMatches(),
           EditorState.tabSize.of(2),
           editorKeys("viewer", () => ({ "viewer.compile": () => compile.current() })),
@@ -372,7 +372,7 @@ function SqlText({ viewer, text, editable }: { viewer: Viewer; text: string; edi
       state: EditorState.create({
         // What was typed before the tab was left, or the object's own
         doc: useViewers.getState().viewers[id]?.drafts[tab] ?? text,
-        extensions: [lineNumbers(), ...editing, firebirdSql, editorLook],
+        extensions: [lineNumbers(), ...editing, sqlLanguage(viewer.registration), editorLook],
       }),
     });
     view.current = v;
