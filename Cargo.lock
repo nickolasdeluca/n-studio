@@ -4382,6 +4382,7 @@ name = "n-studio"
 version = "0.8.2"
 dependencies = [
  "chrono",
+ "db-types",
  "fb-core",
  "fb-meta",
  "fb-sql",

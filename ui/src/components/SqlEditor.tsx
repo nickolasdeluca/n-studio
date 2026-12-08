@@ -5,7 +5,7 @@ import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import type { IDockviewPanelProps } from "dockview-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorText, type TxEnd } from "../api";
-import { drafts, isolations, MAX_PAGES, pageOf, readers, useEditors, type BottomTab, type EditorTab, type RunMode } from "../editors";
+import { drafts, isolationsOf, MAX_PAGES, txOptionsOf, pageOf, readers, useEditors, type BottomTab, type EditorTab, type RunMode } from "../editors";
 import { prepareCompletion } from "../complete";
 import { t } from "../i18n";
 import { Icon } from "../icons";
@@ -518,11 +518,11 @@ function EditorToolbar(props: { tab: EditorTab; run(mode: RunMode | "script"): u
         {t("Isolation")}
         <select
           className="h-6 rounded border border-line bg-panel px-1 text-fg disabled:text-faint"
-          value={tab.txOptions.isolation}
+          value={txOptionsOf(tab).isolation}
           disabled={active}
           onChange={(e) => s.setTxOptions(tab.id, { isolation: e.target.value as EditorTab["txOptions"]["isolation"] })}
         >
-          {isolations.map((i) => (
+          {isolationsOf(tab.registration).map((i) => (
             <option key={i.value} value={i.value}>
               {t(i.label)}
             </option>
@@ -778,7 +778,7 @@ function Plan({ tab }: { tab: EditorTab }) {
 }
 
 function EditorStatus({ tab, pos }: { tab: EditorTab; pos: { line: number; col: number } }) {
-  const isolation = isolations.find((i) => i.value === tab.txOptions.isolation)?.label ?? "";
+  const isolation = isolationsOf(tab.registration).find((i) => i.value === txOptionsOf(tab).isolation)?.label ?? "";
   const result = tab.outcome?.result;
   const page = pageOf(tab);
   return (

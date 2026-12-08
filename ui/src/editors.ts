@@ -27,6 +27,7 @@ import { askParams, forgetParams, paramFields } from "./params";
 import { editCount, noEdits, type RowEdits } from "./rowEdits";
 import { selectEditing, tableOf, type SelectEditing } from "./selectEdit";
 import { blanked, sources } from "./sqlScope";
+import { useStore } from "./store";
 
 /** Rows fetched with the execute, and per page as the grid scrolls */
 export const PAGE = 200;
@@ -183,12 +184,31 @@ interface State {
   sessionClosed(registration: string): void;
 }
 
-export const isolations: { value: Isolation; label: string }[] = [
+const firebirdIsolations: { value: Isolation; label: string }[] = [
   { value: "read_committed", label: "Read Committed" },
   { value: "read_committed_no_rec_version", label: "Read Committed (No Rec Version)" },
   { value: "snapshot", label: "Snapshot" },
   { value: "snapshot_table_stability", label: "Snapshot Table Stability" },
 ];
+
+const postgresIsolations: { value: Isolation; label: string }[] = [
+  { value: "read_committed", label: "Read Committed" },
+  { value: "repeatable_read", label: "Repeatable Read" },
+  { value: "serializable", label: "Serializable" },
+];
+
+/** The isolation levels a registration's engine has */
+export function isolationsOf(registration: string): { value: Isolation; label: string }[] {
+  const engine = useStore.getState().registrations.find((r) => r.id === registration)?.engine;
+  return engine === "postgres" ? postgresIsolations : firebirdIsolations;
+}
+
+/** The tab's transaction options, with an isolation level its engine has:
+ *  Read Committed, which both have, in place of one it lacks */
+export function txOptionsOf(tab: EditorTab): TxOptions {
+  const known = isolationsOf(tab.registration).some((i) => i.value === tab.txOptions.isolation);
+  return known ? tab.txOptions : { ...tab.txOptions, isolation: "read_committed" };
+}
 
 let opened = 0;
 /** The text a new page opens with, by page, until its panel takes it */
@@ -566,7 +586,7 @@ export const useEditors = create<State>()((set, get) => {
       try {
         let tx = tab.tx;
         if (tx === null) {
-          tx = await api.editorBegin(tab.registration, tab.txOptions);
+          tx = await api.editorBegin(tab.registration, txOptionsOf(tab));
           patch(id, { tx });
         }
         const { plan, performance } = outcome.executed;
@@ -665,7 +685,7 @@ export const useEditors = create<State>()((set, get) => {
     let sent: number | null = null;
     try {
       if (tab.tx === null) {
-        const tx = await api.editorBegin(tab.registration, tab.txOptions);
+        const tx = await api.editorBegin(tab.registration, txOptionsOf(tab));
         patch(id, { tx });
         tab = get().tabs[id]!;
       }

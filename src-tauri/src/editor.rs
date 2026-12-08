@@ -9,14 +9,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use fb_core::{
-    ColumnInfo, ColumnKind, Connection, CursorId, ExecuteOptions, Performance, Records, StatementType, TxEnd, TxId,
-    TxOptions, Value,
+use db_types::{
+    ColumnInfo, ColumnKind, CursorId, ExecuteOptions, Performance, Records, StatementType, TxEnd, TxId, TxOptions, Value,
 };
 use serde::Serialize;
 use tauri::AppHandle;
 
 use crate::commands::{blocking, AppState};
+use crate::engine::Session;
 use crate::error::{AppError, AppResult};
 use crate::export::{ExportOptions, Writer};
 use crate::results::{display, Cell, Rows, Sort};
@@ -32,7 +32,7 @@ pub struct Results {
 struct ResultSet {
     /// The registration it was run on
     session: String,
-    conn: Arc<Connection>,
+    conn: Session,
     tx: TxId,
     /// Open until the rows run out or the transaction ends
     cursor: Option<CursorId>,
@@ -154,13 +154,13 @@ pub struct ResultView {
 
 #[tauri::command]
 pub async fn editor_begin(app: AppHandle, id: String, options: TxOptions) -> AppResult<TxId> {
-    blocking(app, move |state| Ok(state.firebird(&id)?.begin(options)?)).await
+    blocking(app, move |state| state.session(&id)?.begin(options)).await
 }
 
 #[tauri::command]
 pub async fn editor_end(app: AppHandle, id: String, tx: TxId, how: TxEnd) -> AppResult<()> {
     blocking(app, move |state| {
-        state.firebird(&id)?.end(tx, how)?;
+        state.session(&id)?.end(tx, how)?;
         if how.closes() {
             state.results.transaction_ended(&id, tx);
         }
@@ -173,14 +173,14 @@ pub async fn editor_end(app: AppHandle, id: String, tx: TxId, how: TxEnd) -> App
 /// fetch fails with "operation was cancelled". `false` when nothing ran.
 #[tauri::command]
 pub async fn editor_cancel(app: AppHandle, id: String) -> AppResult<bool> {
-    blocking(app, move |state| Ok(state.firebird(&id)?.cancel()?)).await
+    blocking(app, move |state| state.session(&id)?.cancel()).await
 }
 
 /// The parameters of `sql` as the server declares them, for the editor to
 /// ask their values with
 #[tauri::command]
 pub async fn editor_describe(app: AppHandle, id: String, tx: TxId, sql: String) -> AppResult<Vec<ColumnInfo>> {
-    blocking(app, move |state| Ok(state.firebird(&id)?.describe_params(tx, &sql)?)).await
+    blocking(app, move |state| state.session(&id)?.describe_params(tx, &sql)).await
 }
 
 /// Runs one statement in `tx`, a value for each `?` in `params` (as text,
@@ -197,7 +197,7 @@ pub async fn editor_execute(
     first: usize,
 ) -> AppResult<ExecutedView> {
     blocking(app, move |state| {
-        let conn = state.firebird(&id)?;
+        let conn = state.session(&id)?;
         let params = params.into_iter().map(|p| p.map_or(Value::Null, Value::Text)).collect();
         let executed = conn.execute(tx, &sql, params, options)?;
         if executed.ended.is_some_and(TxEnd::closes) {
@@ -418,7 +418,9 @@ fn write_inserts(
         return Err(AppError::Invalid { message: format!("The result has no column {}.", bad.index) });
     }
     // A select of a computed column names its table, which makes the value itself
-    let shape = fb_meta::inserts::insert_shape(&set.conn, table)?;
+    // INSERT scripts are written in Firebird's terms so far
+    let conn = set.conn.firebird()?.clone();
+    let shape = fb_meta::inserts::insert_shape(&conn, table)?;
     let columns: Vec<&InsertColumn> = columns.iter().filter(|c| shape.columns.contains(&c.name)).collect();
     if columns.is_empty() {
         let message = format!("No column of the result is one an INSERT into {table} gives a value.");
@@ -432,7 +434,7 @@ fn write_inserts(
         Some(_) => return Err(AppError::Invalid { message: "The row is no longer in the result.".into() }),
         None => 0..set.rows.len(),
     };
-    let info = set.conn.info();
+    let info = conn.info();
     let dialect = info.dialect;
     let limit = fb_meta::inserts::blob_statement_limit(info.major);
     let name = fb_meta::quote(table, dialect);
@@ -676,6 +678,7 @@ impl Utf16Cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fb_core::Connection;
 
     #[test]
     fn base64_pads_what_three_bytes_do_not_fill() {
@@ -689,7 +692,7 @@ mod tests {
 
     /// A select's result, as `editor_execute` keeps it, and the columns of
     /// it that come from `table`
-    fn result_of(conn: &Arc<Connection>, tx: TxId, sql: &str, table: &str) -> (ResultSet, Vec<InsertColumn>) {
+    fn result_of(conn: &Session, tx: TxId, sql: &str, table: &str) -> (ResultSet, Vec<InsertColumn>) {
         let executed = conn.execute(tx, sql, vec![], ExecuteOptions::default()).unwrap();
         let columns = executed
             .columns
@@ -730,7 +733,8 @@ mod tests {
         let tables = fb_meta::objects(&conn, fb_meta::ObjectKind::Table).unwrap();
         for object in tables.iter().step_by((tables.len() / 8).max(1)) {
             let quoted = fb_meta::quote(&object.name, conn.info().dialect);
-            let (mut set, columns) = result_of(&conn, tx, &format!("select first 20 * from {quoted}"), &object.name);
+            let session = Session::Firebird { conn: conn.clone(), params: params.clone() };
+            let (mut set, columns) = result_of(&session, tx, &format!("select first 20 * from {quoted}"), &object.name);
             let text = script(&mut set, &object.name, &columns, None);
             // A text with a line break in it takes more than a line
             let statements = fb_sql::split(&text);
@@ -754,7 +758,8 @@ mod tests {
         let Some(params) = fb_core::ConnectParams::from_env() else { return };
         let conn = Arc::new(Connection::open(&params).expect("connect"));
         let tx = conn.begin(TxOptions::default()).unwrap();
-        let (mut set, columns) = result_of(&conn, tx, "select t.* from tipos t order by id", "TIPOS");
+        let session = Session::Firebird { conn: conn.clone(), params: params.clone() };
+        let (mut set, columns) = result_of(&session, tx, "select t.* from tipos t order by id", "TIPOS");
         let all = script(&mut set, "TIPOS", &columns, None);
         assert_eq!(fb_sql::split(&script(&mut set, "TIPOS", &columns, Some(0))).len(), 1);
 

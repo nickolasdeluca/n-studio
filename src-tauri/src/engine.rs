@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use db_types::{BlobContent, ColumnInfo, CursorId, ExecuteOptions, Executed, Fetched, TxEnd, TxId, TxOptions, Value};
 use fb_core::{ConnectParams, Connection, ServerInfo};
 use serde::Serialize;
 
@@ -52,6 +53,65 @@ impl Session {
             Session::Firebird { params, .. } => &params.password,
             Session::Postgres { params, .. } => &params.password,
         }
+    }
+
+    // The SQL editor's requests, which both engines answer in the same shapes
+
+    pub fn begin(&self, options: TxOptions) -> AppResult<TxId> {
+        Ok(match self {
+            Session::Firebird { conn, .. } => conn.begin(options)?,
+            Session::Postgres { conn, .. } => conn.begin(options)?,
+        })
+    }
+
+    pub fn end(&self, tx: TxId, how: TxEnd) -> AppResult<()> {
+        Ok(match self {
+            Session::Firebird { conn, .. } => conn.end(tx, how)?,
+            Session::Postgres { conn, .. } => conn.end(tx, how)?,
+        })
+    }
+
+    /// Stops what the connection is running; `false` when nothing ran
+    pub fn cancel(&self) -> AppResult<bool> {
+        Ok(match self {
+            Session::Firebird { conn, .. } => conn.cancel()?,
+            Session::Postgres { conn, .. } => conn.cancel()?,
+        })
+    }
+
+    pub fn describe_params(&self, tx: TxId, sql: &str) -> AppResult<Vec<ColumnInfo>> {
+        Ok(match self {
+            Session::Firebird { conn, .. } => conn.describe_params(tx, sql)?,
+            Session::Postgres { conn, .. } => conn.describe_params(tx, sql)?,
+        })
+    }
+
+    pub fn execute(&self, tx: TxId, sql: &str, params: Vec<Value>, options: ExecuteOptions) -> AppResult<Executed> {
+        Ok(match self {
+            Session::Firebird { conn, .. } => conn.execute(tx, sql, params, options)?,
+            Session::Postgres { conn, .. } => conn.execute(tx, sql, params, options)?,
+        })
+    }
+
+    pub fn fetch(&self, cursor: CursorId, max: usize) -> AppResult<Fetched> {
+        Ok(match self {
+            Session::Firebird { conn, .. } => conn.fetch(cursor, max)?,
+            Session::Postgres { conn, .. } => conn.fetch(cursor, max)?,
+        })
+    }
+
+    pub fn read_blob(&self, tx: TxId, id: u64, text: bool, max: usize) -> AppResult<BlobContent> {
+        Ok(match self {
+            Session::Firebird { conn, .. } => conn.read_blob(tx, id, text, max)?,
+            Session::Postgres { conn, .. } => conn.read_blob(tx, id, text, max)?,
+        })
+    }
+
+    pub fn close_cursor(&self, cursor: CursorId) -> AppResult<()> {
+        Ok(match self {
+            Session::Firebird { conn, .. } => conn.close_cursor(cursor)?,
+            Session::Postgres { conn, .. } => conn.close_cursor(cursor)?,
+        })
     }
 
     /// What the UI is told of the connection
