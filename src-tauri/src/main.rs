@@ -7,6 +7,7 @@ mod changes;
 mod commands;
 mod debugger;
 mod editor;
+mod engine;
 mod error;
 mod executive;
 mod export;

@@ -39,7 +39,7 @@ struct CompareProgress {
 #[tauri::command]
 pub async fn diagram(app: AppHandle, id: String, tables: Vec<String>, depth: u32) -> AppResult<Diagram> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         Ok(diagram::diagram(&conn, &tables, depth)?)
     })
     .await
@@ -67,8 +67,8 @@ pub async fn data_compare(
 ) -> AppResult<Comparison> {
     let events = app.clone();
     blocking(app, move |state| {
-        let source_conn = state.session(&source)?;
-        let target_conn = state.session(&target)?;
+        let source_conn = state.firebird(&source)?;
+        let target_conn = state.firebird(&target)?;
         if source == target && source_table.trim() == target_table.trim() {
             return Err(AppError::Invalid { message: "That is the same table on both sides.".into() });
         }
@@ -104,7 +104,7 @@ pub fn data_compare_cancel(state: State<'_, AppState>, run: u64) -> bool {
 /// database: its dialect decides how names are quoted
 #[tauri::command]
 pub fn query_build(state: State<'_, AppState>, id: String, spec: QuerySpec) -> AppResult<String> {
-    Ok(query::select(&spec, state.session(&id)?.info().dialect))
+    Ok(query::select(&spec, state.firebird(&id)?.info().dialect))
 }
 
 /// The tables and views a query is being built from: their columns and
@@ -112,7 +112,7 @@ pub fn query_build(state: State<'_, AppState>, id: String, spec: QuerySpec) -> A
 #[tauri::command]
 pub async fn query_sources(app: AppHandle, id: String, names: Vec<String>) -> AppResult<Diagram> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         Ok(diagram::sources(&conn, &names)?)
     })
     .await

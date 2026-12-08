@@ -311,7 +311,7 @@ pub async fn admin_view(app: AppHandle, id: String, view: String, idle: bool) ->
             let (monitor, own) = state.monitor(&id)?;
             return monitor_sections(&monitor, own, idle).inspect_err(|_| state.forget_monitor(&id));
         }
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         match view.as_str() {
             "users" => Ok(vec![users_section(&user_list(&conn, &state.params(&id)?)?, conn.info().major)]),
             _ => invalid(format!("There is no view {view}.")),
@@ -511,7 +511,7 @@ fn form(conn: &Connection, params: &ConnectParams, tool: &str, key: &Option<Stri
 #[tauri::command]
 pub async fn admin_form(app: AppHandle, id: String, tool: String, key: Option<String>) -> AppResult<Form> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         form(&conn, &state.params(&id)?, &tool, &key)
     })
     .await
@@ -627,7 +627,7 @@ pub async fn admin_script(
     values: HashMap<String, String>,
 ) -> AppResult<ActionScript> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         action_script(&conn, &state.params(&id)?, &tool, &key, &values)
     })
     .await
@@ -797,8 +797,8 @@ pub async fn service_run(
     let events = app.clone();
     blocking(app, move |state| {
         let params = state.params(&id)?;
-        let major = state.session(&id)?.info().major;
-        let current = if tool == "properties" { Some(header(&*state.session(&id)?)?) } else { None };
+        let major = state.firebird(&id)?.info().major;
+        let current = if tool == "properties" { Some(header(&*state.firebird(&id)?)?) } else { None };
         let task = task(&tool, &Values(&values), &params.database, major, current.as_ref())?;
         let cancel = Arc::new(AtomicBool::new(false));
         state.services.0.lock().unwrap().insert(run, cancel.clone());

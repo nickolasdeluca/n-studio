@@ -15,6 +15,7 @@ use tauri::{AppHandle, Manager};
 
 use super::{Agents, Request};
 use crate::commands::AppState;
+use crate::engine::Session;
 use crate::registry::Registration;
 
 /// The tools that only read metadata, the server's activity or what was
@@ -271,7 +272,7 @@ fn find<'a, T>(list: &'a [(Registration, T)], wanted: &str) -> Option<&'a (Regis
 }
 
 /// The registered database the arguments name, connected or not
-fn registration(state: &AppState, args: &Value) -> Result<(Registration, Option<Arc<Connection>>), String> {
+fn registration(state: &AppState, args: &Value) -> Result<(Registration, Option<Session>), String> {
     let wanted = required(args, "database")?;
     find(&state.registered(), wanted)
         .cloned()
@@ -282,16 +283,21 @@ fn registration(state: &AppState, args: &Value) -> Result<(Registration, Option<
 fn database(state: &AppState, args: &Value) -> Result<(Registration, Arc<Connection>), String> {
     match text(args, "database") {
         Some(wanted) => match find(&state.registered(), wanted) {
-            Some((r, Some(conn))) => Ok((r.clone(), conn.clone())),
+            Some((r, Some(session))) => Ok((r.clone(), firebird(session)?)),
             Some((r, None)) => Err(format!("{} is not connected; connect_database connects it.", r.name)),
             None => Err(format!("No database is registered as {wanted}; list_databases says which are.")),
         },
         None => match state.connected().as_slice() {
-            [one] => Ok(one.clone()),
+            [(r, session)] => Ok((r.clone(), firebird(session)?)),
             [] => Err("No database is connected in N Studio: connect_database connects one.".into()),
             _ => Err("More than one database is connected: say which with `database`.".into()),
         },
     }
+}
+
+/// The Firebird connection of a session; every tool reads Firebird so far
+fn firebird(session: &Session) -> Result<Arc<Connection>, String> {
+    session.firebird().cloned().map_err(|e| e.to_string())
 }
 
 fn kind(args: &Value) -> Result<ObjectKind, String> {
@@ -314,15 +320,15 @@ fn object_name(conn: &Connection, kind: ObjectKind, name: &str) -> Result<String
 
 /// A registration as the agent is told of it: no server, path or user,
 /// which it has no need of and which would leave the machine with it
-fn described(r: &Registration, conn: Option<&Arc<Connection>>) -> Value {
+fn described(r: &Registration, session: Option<&Session>) -> Value {
     let mut entry = Map::new();
     entry.insert("database".into(), json!(r.id));
     entry.insert("name".into(), json!(r.name));
     if !r.folder.is_empty() {
         entry.insert("folder".into(), json!(r.folder.join(" / ")));
     }
-    entry.insert("connected".into(), json!(conn.is_some()));
-    if let Some(conn) = conn {
+    entry.insert("connected".into(), json!(session.is_some()));
+    if let Some(Session::Firebird { conn, .. }) = session {
         let info = conn.info();
         entry.insert("server".into(), json!(format!("Firebird {}", info.engine_version)));
         entry.insert("dialect".into(), json!(info.dialect));
@@ -357,8 +363,8 @@ fn connect_database(app: &AppHandle, state: &AppState, args: &Value) -> Result<V
     if let Some(error) = refusal(&reply) {
         return Err(error);
     }
-    let conn = state.session(&registration.id).map_err(|e| e.to_string())?;
-    Ok(json!({ "connected": true, "database": described(&registration, Some(&conn)) }))
+    let session = state.session(&registration.id).map_err(|e| e.to_string())?;
+    Ok(json!({ "connected": true, "database": described(&registration, Some(&session)) }))
 }
 
 fn disconnect_database(app: &AppHandle, state: &AppState, args: &Value) -> Result<Value, String> {
@@ -893,9 +899,9 @@ fn activity_of(conn: &Connection) -> Result<Value, String> {
 }
 
 fn trace_summary(state: &AppState, args: &Value) -> Result<Value, String> {
-    let (registration, _) = match text(args, "database") {
-        Some(_) => registration(state, args)?,
-        None => database(state, args).map(|(r, conn)| (r, Some(conn)))?,
+    let registration = match text(args, "database") {
+        Some(_) => registration(state, args)?.0,
+        None => database(state, args)?.0,
     };
     let by = match text(args, "by") {
         None | Some("time") => "ms",

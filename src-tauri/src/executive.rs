@@ -967,7 +967,7 @@ pub async fn executive_compare(
     registration: String,
     text: String,
 ) -> AppResult<Vec<Compared>> {
-    let conn = state.session(&registration)?;
+    let conn = state.firebird(&registration)?;
     tauri::async_runtime::spawn_blocking(move || compare_script(&conn, &text))
         .await
         .map_err(|e| AppError::Connection { message: format!("The worker failed: {e}") })?

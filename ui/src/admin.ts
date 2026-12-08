@@ -4,7 +4,7 @@
 // with their actions; a service runs on the server and writes lines.
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
-import { api, errorText, type Action, type AdminView, type GridSection, type ServiceOutput } from "./api";
+import { api, errorText, type Action, type AdminView, type Capabilities, type GridSection, type ServiceOutput } from "./api";
 import type { MenuItem } from "./components/ContextMenu";
 import { openBuilder } from "./builder";
 import { openDiagram } from "./diagram";
@@ -12,7 +12,7 @@ import { openAdminPanel } from "./dock";
 import { openExecutive } from "./executive";
 import { closeMonitor } from "./monitor";
 import { t } from "./i18n";
-import { useStore, type Dialog } from "./store";
+import { can, useStore, type Dialog } from "./store";
 
 // ── The monitor and the users ───────────────────────────────────────────
 
@@ -296,26 +296,37 @@ async function startTool(registration: string, tool: Tool) {
   }
 }
 
-/** What can be done to a connected registration's server and database */
+/** What can be done to a connected registration's server and database.
+ *  What its engine lacks is left out; not connected, the engine has not
+ *  said, so everything shows, disabled. */
 export function adminActions(id: string): (MenuItem | "separator")[] {
   const connected = !!useStore.getState().servers[id];
+  const has = (capability: keyof Capabilities) => !connected || can(id, capability);
   return [
-    { label: t("Activity Monitor"), icon: "search", disabled: !connected, onSelect: () => openAdminView(id, "monitor") },
-    { label: t("Users"), icon: "role", disabled: !connected, onSelect: () => openAdminView(id, "users") },
+    ...(has("activityMonitor")
+      ? [{ label: t("Activity Monitor"), icon: "search", disabled: !connected, onSelect: () => openAdminView(id, "monitor") } as MenuItem]
+      : []),
+    ...(has("services")
+      ? [{ label: t("Users"), icon: "role", disabled: !connected, onSelect: () => openAdminView(id, "users") } as MenuItem]
+      : []),
     // A connection of its own, opened when it runs: no need to be connected
     { label: t("Script Executive"), icon: "run", onSelect: () => openExecutive(id) },
     { label: t("Diagram"), icon: "table", disabled: !connected, onSelect: () => openDiagram(id) },
     { label: t("Query Builder"), icon: "sql", disabled: !connected, onSelect: () => void openBuilder(id) },
-    "separator",
-    ...tools.flatMap((tool): (MenuItem | "separator")[] => [
-      ...(tool.separated ? ["separator" as const] : []),
-      {
-        label: t(tool.label),
-        icon: tool.id === "backup" || tool.id === "restore" || tool.id === "nbackup" || tool.id === "nrestore" ? "database" : undefined,
-        disabled: !connected,
-        onSelect: () => void startTool(id, tool),
-      },
-    ]),
+    ...(has("services")
+      ? [
+          "separator" as const,
+          ...tools.flatMap((tool): (MenuItem | "separator")[] => [
+            ...(tool.separated ? ["separator" as const] : []),
+            {
+              label: t(tool.label),
+              icon: tool.id === "backup" || tool.id === "restore" || tool.id === "nbackup" || tool.id === "nrestore" ? "database" : undefined,
+              disabled: !connected,
+              onSelect: () => void startTool(id, tool),
+            },
+          ]),
+        ]
+      : []),
   ];
 }
 
