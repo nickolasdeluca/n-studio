@@ -139,7 +139,15 @@ export const editorLook = [
     ".cm-tooltip.cm-tooltip-autocomplete > ul": { minWidth: "22em", maxWidth: "min(60em, 90vw)", maxHeight: "18em" },
     ".cm-tooltip-autocomplete > ul > li": { display: "flex", alignItems: "baseline", gap: "0.75em", padding: "1px 8px" },
     ".cm-tooltip-autocomplete > ul > li.cm-completionMarked": { backgroundColor: "var(--selected)", color: "var(--text)" },
-    ".cm-completionKind": { flex: "none", width: "5.5em", fontSize: "11px", color: "var(--muted)" },
+    // As wide as its longest word, never narrower than the shortest list's
+    ".cm-completionKind": {
+      flex: "none",
+      minWidth: "5.5em",
+      paddingRight: "0.8em",
+      whiteSpace: "nowrap",
+      fontSize: "11px",
+      color: "var(--muted)",
+    },
     ".cm-completionKind-table, .cm-completionKind-view": { color: "var(--sql-keyword)" },
     ".cm-completionKind-column": { color: "var(--sql-number)" },
     ".cm-completionKind-alias": { color: "var(--sql-param)" },
