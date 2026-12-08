@@ -659,8 +659,11 @@ is defined in the Firebird crates.
 
 **The boundary: an enum, not a trait.**
 - **Neutral types move to a crate of their own** (`crates/db-types`): the
-  values, columns and kinds the UI is sent, and the errors. `fb-core` and
-  `pg-core` both produce them; neither depends on the other.
+  values and the columns the UI is sent, with an exact `Decimal` of its own
+  (Firebird's is the vendored driver's, converted at `fb-core`'s edge).
+  `fb-core` and `pg-core` both produce them; neither depends on the other.
+  Object kinds move when `pg-meta` brings kinds of its own (step 6). Errors
+  stay each engine's: `AppError` is already the neutral one.
 - **`src-tauri` dispatches on an enum** of the open connection,
   `Session::Firebird(..) | Session::Postgres(..)`, in place of
   `Arc<fb_core::Connection>`. With two engines, a `match` the compiler checks

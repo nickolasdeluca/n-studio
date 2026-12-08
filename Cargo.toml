@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/db-types",
     "crates/fb-core",
     "crates/fb-meta",
     "crates/fb-sql",
@@ -28,6 +29,7 @@ anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+db-types = { path = "crates/db-types" }
 fb-core = { path = "crates/fb-core" }
 fb-meta = { path = "crates/fb-meta" }
 fb-sql = { path = "crates/fb-sql" }

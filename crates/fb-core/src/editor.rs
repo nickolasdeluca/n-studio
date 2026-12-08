@@ -7,7 +7,7 @@ use rsfbclient_core::{
 use rsfbclient_rust::{ColumnDesc, DatabaseCounters, RecordCounts};
 use serde::{Deserialize, Serialize};
 
-use crate::value::Value;
+use db_types::{ColumnInfo, ColumnKind, Value};
 
 /// An editor's transaction, by the id `Connection::begin` gave it
 pub type TxId = u64;
@@ -148,57 +148,16 @@ impl From<StmtType> for StatementType {
     }
 }
 
-/// How a grid should treat a column's values
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ColumnKind {
-    Integer,
-    /// Exact: NUMERIC, DECIMAL, INT128, DECFLOAT
-    Decimal,
-    Float,
-    Text,
-    Date,
-    Time,
-    Timestamp,
-    Boolean,
-    TextBlob,
-    Blob,
-    Other,
-}
-
-impl ColumnKind {
-    /// Numbers line up on the right
-    pub fn numeric(self) -> bool {
-        matches!(self, ColumnKind::Integer | ColumnKind::Decimal | ColumnKind::Float)
-    }
-}
-
-/// An output column, as the "Query columns" tab lists it
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ColumnInfo {
-    /// The alias, which is what the grid heads it with
-    pub name: String,
-    /// The table column it comes from, if any
-    pub field: String,
-    pub relation: String,
-    /// As it would be declared: `NUMERIC(18,4)`, `VARCHAR(60)`, …
-    pub type_name: String,
-    pub kind: ColumnKind,
-    pub nullable: bool,
-}
-
-impl ColumnInfo {
-    pub(crate) fn describe(c: &ColumnDesc, dialect: u32) -> Self {
-        let (type_name, kind) = type_of(c, dialect);
-        Self {
-            name: c.alias_name.clone(),
-            field: c.field_name.clone(),
-            relation: c.relation_name.clone(),
-            type_name,
-            kind,
-            nullable: c.nullable,
-        }
+/// An output column as the driver describes it
+pub(crate) fn describe(c: &ColumnDesc, dialect: u32) -> ColumnInfo {
+    let (type_name, kind) = type_of(c, dialect);
+    ColumnInfo {
+        name: c.alias_name.clone(),
+        field: c.field_name.clone(),
+        relation: c.relation_name.clone(),
+        type_name,
+        kind,
+        nullable: c.nullable,
     }
 }
 
@@ -436,7 +395,7 @@ mod tests {
 
     #[test]
     fn declared_types_read_back() {
-        let t = |c: ColumnDesc| ColumnInfo::describe(&c, 3).type_name;
+        let t = |c: ColumnDesc| describe(&c, 3).type_name;
         assert_eq!(t(col(ibase::SQL_INT64, 1, -4, 8)), "NUMERIC(18,4)");
         assert_eq!(t(col(ibase::SQL_LONG, 2, -2, 4)), "DECIMAL(9,2)");
         assert_eq!(t(col(ibase::SQL_LONG, 0, 0, 4)), "INTEGER");
@@ -444,7 +403,7 @@ mod tests {
         assert_eq!(t(col(ibase::SQL_TEXT, 52, 0, 10)), "CHAR(10)");
         assert_eq!(t(col(ibase::SQL_BLOB, 1, 0, 8)), "BLOB SUB_TYPE TEXT");
         assert_eq!(t(col(ibase::SQL_DEC34, 0, 0, 16)), "DECFLOAT(34)");
-        assert_eq!(ColumnInfo::describe(&col(ibase::SQL_TIMESTAMP, 0, 0, 8), 1).type_name, "DATE");
+        assert_eq!(describe(&col(ibase::SQL_TIMESTAMP, 0, 0, 8), 1).type_name, "DATE");
     }
 
     #[test]
