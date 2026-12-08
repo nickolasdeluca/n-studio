@@ -311,6 +311,24 @@ mod live {
         assert!(!conn.info().database.is_empty());
     }
 
+    /// With `PG_SSLMODE=require`, as CI sets it: the catalog's connection
+    /// and an editor's lane are both encrypted
+    #[test]
+    fn require_encrypts_every_connection() {
+        if std::env::var("PG_SSLMODE").as_deref() != Ok("require") {
+            return;
+        }
+        let Some(conn) = connect() else { return };
+        let encrypted = "select ssl from pg_stat_ssl where pid = pg_backend_pid()";
+        let catalog = conn.query(encrypted, vec![]).unwrap();
+        assert_eq!(catalog.rows[0][0], Value::Boolean(true));
+        let tx = conn.begin(TxOptions { read_only: true, ..Default::default() }).unwrap();
+        let executed = conn.execute(tx, encrypted, vec![], ExecuteOptions::default()).unwrap();
+        let fetched = conn.fetch(executed.cursor.expect("a cursor"), 1).unwrap();
+        conn.end(tx, TxEnd::Rollback).unwrap();
+        assert_eq!(fetched.rows[0][0], Value::Boolean(true));
+    }
+
     #[test]
     fn reads_values_as_declared() {
         let Some(conn) = connect() else { return };

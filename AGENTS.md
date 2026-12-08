@@ -24,8 +24,8 @@ learned from a real database into the repository, anonymize it**:
   procedure named after a customer, a product or an in-house system does —
   replace it with a neutral one and keep the shape (column count, types).
 - **Credentials only in `.env`**, which is gitignored, and never echoed into
-  output that is pasted anywhere. The docker fixture's `SYSDBA`/`masterkey`
-  is the one exception: it is public by design.
+  output that is pasted anywhere. The docker fixtures' `SYSDBA`/`masterkey`
+  and `postgres`/`postgres` are the exception: they are public by design.
 - If something slipped into a commit already, say so: an edit does not remove
   it from history, and rewriting pushed history needs the owner's decision.
 
@@ -33,7 +33,8 @@ learned from a real database into the repository, anonymize it**:
 
 Tools and tests connecting to a server named by the `FB_*` / `FIREBIRD_*`
 or `PG_*` variables use read-only transactions and never run DDL or DML.
-Anything that writes belongs to the docker fixtures (`docker/seed`), and
+Anything that writes belongs to the docker fixtures (`docker/seed`,
+`docker/seed-postgres`), and
 tests that need them check `FB_FIXTURE=1` or `PG_FIXTURE=1`.
 
 ## Commits
@@ -42,8 +43,9 @@ tests that need them check `FB_FIXTURE=1` or `PG_FIXTURE=1`.
   bodies.
 - One logical change per commit; the message says why, not only what.
 - `cargo build --workspace` without warnings and `cargo test` passing before
-  committing. Live tests skip themselves without `FB_DB`; run them against a
-  server when touching `fb-wire`, `fb-core` or `fb-meta`.
+  committing. Live tests skip themselves without `FB_DB` or `PG_DB`; run them
+  against a server when touching `fb-wire`, `fb-core` or `fb-meta`, or
+  `pg-core` or `pg-meta`.
 - Vendored crates (`crates/fb-wire`, `crates/fb-wire-core`) are not run
   through `cargo fmt`: they keep upstream's layout so changes stay reviewable
   and can go back upstream. Record each change in their `VENDORED.md`.
