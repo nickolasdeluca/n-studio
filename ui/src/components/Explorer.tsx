@@ -14,6 +14,8 @@ interface Row {
   depth: number;
   label: string;
   icon?: string;
+  /** A registration's engine, whose mark comes before its icon */
+  engine?: RegistrationView["engine"];
   /** Dimmed text after the label: a count, a parent table */
   detail?: string;
   title?: string;
@@ -80,6 +82,7 @@ export function Explorer() {
         depth,
         label: r.name,
         icon: "database",
+        engine: r.engine,
         title: `${r.host}:${r.port} · ${r.database}${server ? `\n${serverSummary(server)}` : ""}`,
         expandable: !!server,
         expanded: open,
@@ -494,6 +497,12 @@ export function Explorer() {
               >
                 <Icon name="chevron" size={11} className={`transition-transform ${row.expanded ? "rotate-90" : ""}`} />
               </span>
+              {row.engine && (
+                <Icon
+                  name={`engine-${row.engine}`}
+                  className={`shrink-0 ${row.dim ? "text-faint" : kindColor[`engine-${row.engine}`]}`}
+                />
+              )}
               {row.icon && (
                 <Icon
                   name={row.icon}
