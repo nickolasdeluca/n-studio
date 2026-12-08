@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::rows;
 
 /// The schemas the user made, `public` among them: not the catalog's
-const USER_SCHEMA: &str = "n.nspname !~ '^pg_' and n.nspname <> 'information_schema'";
+pub(crate) const USER_SCHEMA: &str = "n.nspname !~ '^pg_' and n.nspname <> 'information_schema'";
 
 /// Made by the user: not installed by an extension, nor made by the server
 /// along with something else (a range type's constructors). `class` is the

@@ -9,6 +9,7 @@
 //!
 //! Every query here only reads.
 
+pub mod activity;
 pub mod complete;
 pub mod ddl;
 pub mod deps;
