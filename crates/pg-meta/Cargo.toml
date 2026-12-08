@@ -1,0 +1,10 @@
+[package]
+name = "pg-meta"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+db-types = { workspace = true }
+pg-core = { workspace = true }
+serde = { workspace = true }

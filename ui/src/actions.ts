@@ -10,7 +10,7 @@ import { openDebugger } from "./debug";
 import { openDiagram } from "./diagram";
 import { closePanel, openEditor, openObject } from "./dock";
 import { t } from "./i18n";
-import { can, useStore, type Dialog } from "./store";
+import { can, engineOf, useStore, type Dialog } from "./store";
 import { useViewers, viewerId, type Viewer } from "./viewers";
 
 export function registrationActions(id: string): (MenuItem | "separator")[] {
@@ -133,7 +133,7 @@ export function folderActions(path: string[]): (MenuItem | "separator")[] {
 export function objectActions(id: string, objects: ObjectRef[]): (MenuItem | "separator")[] {
   const one = objects.length === 1 ? objects[0] : null;
   const tables = objects.filter((o) => o.kind === "table").map((o) => o.name);
-  return [
+  const all = [
     {
       label: one ? t("Open") : t("Open {n} Objects", { n: objects.length }),
       icon: "open",
@@ -186,11 +186,15 @@ export function objectActions(id: string, objects: ObjectRef[]): (MenuItem | "se
       disabled: !one,
       onSelect: () => one && void dropObject(id, one),
     },
-  ];
+  ] satisfies (MenuItem | "separator")[];
+  // PostgreSQL's objects are read in M13: opened, and their DDL extracted
+  return engineOf(id) === "postgres" ? all.slice(0, 2) : all;
 }
 
 /** What can be done to a kind as a whole */
 export function kindActions(id: string, kind: ObjectKind, singular: string): (MenuItem | "separator")[] {
+  // Nothing is created on PostgreSQL from here in M13
+  if (engineOf(id) === "postgres") return [];
   return [{ label: t("New {kind}…", { kind: t(singular) }), icon: "plus", onSelect: () => void newObject(id, kind) }];
 }
 

@@ -4389,6 +4389,7 @@ dependencies = [
  "fb-sql",
  "keyring",
  "pg-core",
+ "pg-meta",
  "pg-sql",
  "portable-pty",
  "rusqlite",
@@ -5309,6 +5310,15 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio-postgres-rustls",
  "uuid",
+]
+
+[[package]]
+name = "pg-meta"
+version = "0.8.2"
+dependencies = [
+ "db-types",
+ "pg-core",
+ "serde",
 ]
 
 [[package]]

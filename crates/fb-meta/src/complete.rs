@@ -4,84 +4,18 @@
 //! round trip.
 
 use fb_core::{Connection, Error, Result};
-use serde::Serialize;
 
-use crate::diagram::{references, DiagramReference};
+use crate::diagram::references;
 use crate::ident::quote;
 use crate::row::rows;
 use crate::types::{type_joins, DataType, TYPE_COLUMNS};
 use crate::{objects, ObjectKind};
 
-/// A name, and how SQL writes it in this database: in double quotes when it
-/// would not read back bare
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Word {
-    pub name: String,
-    pub sql: String,
-}
+pub use db_types::catalog::{Catalog, Column, Key, Named, Relation, RelationKind, Word};
 
-impl Word {
-    fn new(name: String, dialect: u32) -> Self {
-        Word { sql: quote(&name, dialect), name }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RelationKind {
-    Table,
-    View,
-    /// The catalog's own: `RDB$`, `MON$`, `SEC$`
-    System,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Relation {
-    #[serde(flatten)]
-    pub word: Word,
-    pub kind: RelationKind,
-    /// In the order the relation declares them
-    pub columns: Vec<Column>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Column {
-    #[serde(flatten)]
-    pub word: Word,
-    /// As it would be declared: `NUMERIC(18,4)`, `VARCHAR(60)`
-    #[serde(rename = "type")]
-    pub data_type: String,
-    /// The key it is part of, the primary one before a unique one: what a
-    /// row is usually looked up by, so what a list of columns starts with
-    pub key: Option<Key>,
-    /// Where it is in that key, from 0: a key's columns are listed in the
-    /// order the key declares them, not in the relation's or by name
-    pub key_position: Option<u32>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Key {
-    Primary,
-    /// A unique constraint, or a unique index without one
-    Unique,
-}
-
-/// Something that is not a relation but is named in statements
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Named {
-    #[serde(flatten)]
-    pub word: Word,
-    pub kind: ObjectKind,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Catalog {
-    /// By name
-    pub relations: Vec<Relation>,
-    pub others: Vec<Named>,
-    /// Every foreign key: what a join between two relations is on
-    pub references: Vec<DiagramReference>,
+/// A name, and how SQL writes it in this database: quoted only where it must be
+fn word(name: String, dialect: u32) -> Word {
+    Word { sql: quote(&name, dialect), name }
 }
 
 /// The kinds besides relations that statements name: the editor completes
@@ -125,11 +59,11 @@ pub fn catalog(conn: &Connection) -> Result<Catalog> {
                 (0, _) => RelationKind::View,
                 _ => RelationKind::System,
             };
-            relations.push(Relation { word: Word::new(relation, dialect), kind, columns: Vec::new() });
+            relations.push(Relation { word: word(relation, dialect), kind, columns: Vec::new(), schema: None, object: None });
         }
         let data_type = DataType::read(&row, 4).name(dialect);
         relations.last_mut().expect("just pushed").columns.push(Column {
-            word: Word::new(column, dialect),
+            word: word(column, dialect),
             data_type,
             key: None,
             key_position: None,
@@ -168,7 +102,7 @@ pub fn catalog(conn: &Connection) -> Result<Catalog> {
     for kind in OTHERS {
         // Empty for a kind this server does not have
         for object in objects(conn, kind)? {
-            others.push(Named { word: Word::new(object.name, dialect), kind });
+            others.push(Named { word: word(object.name, dialect), kind, object: None });
         }
     }
     Ok(Catalog { relations, others, references: references(conn)? })
@@ -180,9 +114,9 @@ mod tests {
 
     #[test]
     fn a_word_is_quoted_only_where_it_must_be() {
-        assert_eq!(Word::new("PRODUTO".into(), 3).sql, "PRODUTO");
-        assert_eq!(Word::new("Produto".into(), 3).sql, "\"Produto\"");
-        assert_eq!(Word::new("VALUE".into(), 3).sql, "\"VALUE\"");
-        assert_eq!(Word::new("VALUE".into(), 1).sql, "VALUE");
+        assert_eq!(word("PRODUTO".into(), 3).sql, "PRODUTO");
+        assert_eq!(word("Produto".into(), 3).sql, "\"Produto\"");
+        assert_eq!(word("VALUE".into(), 3).sql, "\"VALUE\"");
+        assert_eq!(word("VALUE".into(), 1).sql, "VALUE");
     }
 }

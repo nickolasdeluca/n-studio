@@ -73,9 +73,9 @@ export function PerformancePane({ tab }: { tab: EditorTab }) {
       fetchMs: result ? result.fetchMs : null,
       rows: result ? result.rows : null,
       performance: result ? result.performance : executed.performance,
-      named: sources(outcome.sent.sql, 0).map((s) => s.relation),
+      named: sources(outcome.sent.sql, 0, pages ? "upper" : "lower").map((s) => s.relation),
     });
-  }, [outcome]);
+  }, [outcome, pages]);
   if (!outcome || !summary) return <Empty>{t("Execute a statement to see what it cost.")}</Empty>;
   const { executed, result } = outcome;
   const perf = result ? result.performance : executed.performance;

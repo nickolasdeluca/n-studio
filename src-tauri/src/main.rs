@@ -17,6 +17,7 @@ mod history;
 mod ibexpert;
 mod menu;
 mod objects;
+mod pg_objects;
 mod profiler;
 mod registry;
 mod results;

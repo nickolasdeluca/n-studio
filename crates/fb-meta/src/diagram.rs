@@ -39,16 +39,7 @@ pub struct DiagramTable {
     pub hidden: Vec<String>,
 }
 
-/// A foreign key: `from` holds it, `to` has the key it points at
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiagramReference {
-    pub name: String,
-    pub from: String,
-    pub from_columns: Vec<String>,
-    pub to: String,
-    pub to_columns: Vec<String>,
-}
+pub use db_types::catalog::Reference as DiagramReference;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

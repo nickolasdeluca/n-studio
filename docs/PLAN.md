@@ -717,14 +717,26 @@ is defined in the Firebird crates.
   before and after. That view is the transaction's own, as Firebird's
   per-table counters are the attachment's. PostgreSQL has no pages or memory
   of one statement to count: the tab leaves those out.
-- **Explorer and metadata:** read from `pg_catalog`, with **schemas** as a
-  level between the database and the kinds. Inside a schema: tables, views,
-  materialized views, functions, procedures, sequences, types (enums,
-  composites), domains. At the database level: schemas, extensions, roles.
-  Triggers and indexes sit under their table. The DDL comes from
-  `pg_get_*def` where the server has one, and the table's own is composed.
-  The object viewers are read-only here: columns, constraints, indexes,
-  triggers, dependencies (`pg_depend`), DDL.
+- **Explorer and metadata (`pg-meta`):** read from `pg_catalog`, with
+  **schemas** as a level between the database and the kinds. Inside a
+  schema: tables, views, materialized views, functions, procedures,
+  sequences, types (enums, composites, ranges), domains. Beside the
+  schemas: extensions and roles. Triggers and indexes sit under their
+  table. What an extension installed, and what the server makes along with
+  something else (a range's constructors, an identity's sequence), is left
+  out. An object is named as SQL names it, quoted by the server and with
+  its schema (`sales."order"`); a routine with its argument types, since
+  routines overload. The server reads those names back with `::regclass`,
+  `::regprocedure` and `::regtype`. The DDL comes from `pg_get_*def` where
+  the server has one; a table, a sequence, a type and a domain are composed.
+  The object viewers are read-only in M13: fields, constraints, indexes,
+  triggers, parameters, properties, dependencies (`pg_depend`, through a
+  view's rewrite rule and a table's constraints, defaults and triggers),
+  description and DDL. Their menus open an object and extract its DDL.
+- **Completion on PostgreSQL** folds unquoted names to lower case. A
+  relation is called what a statement calls it: bare where the
+  `search_path` finds it, `schema.name` elsewhere; `schema.` completes what
+  the schema holds.
 - **SQL text (`pg-sql`):** a lexer that knows `$$…$$` and `$tag$…$tag$`,
   `E'…'`, `::` and nested `/* */`. A splitter without `SET TERM`: it reads
   through a `BEGIN ATOMIC … END` body, and a line starting with a backslash

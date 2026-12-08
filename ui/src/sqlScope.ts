@@ -14,8 +14,19 @@ export interface Source {
 }
 
 const NAME = String.raw`"(?:[^"]|"")+"|[A-Za-z_][\w$]*`;
+/** A name with its schema in front, on PostgreSQL: `sales."order"` */
+const QUALIFIED = String.raw`(?:${NAME})(?:\s*\.\s*(?:${NAME}))*`;
 const LEAD = /\b(from|join|update|into|using)\b/gi;
 const ITEM = new RegExp(String.raw`\s*(${NAME})`, "y");
+const QUALIFIED_ITEM = new RegExp(String.raw`\s*(${QUALIFIED})`, "y");
+
+/**
+ * How a database folds a name that is not quoted: Firebird to upper case,
+ * PostgreSQL to lower case. PostgreSQL's names may carry their schema,
+ * `sales.order`, which is how its catalog stores what the `search_path`
+ * does not find.
+ */
+export type Fold = "upper" | "lower";
 const ALIAS = new RegExp(String.raw`\s+(?:as\s+)?(${NAME})`, "iy");
 
 /** What follows a source and is not its alias */
@@ -24,9 +35,21 @@ const NOT_A_NAME = new Set(
    or order plan returning right rows select set union using values when where window with`.split(/\s+/),
 );
 
-/** A name as the catalog stores it: as written when quoted, upper case when not */
-export function stored(written: string): string {
-  return written.startsWith('"') ? written.slice(1, written.endsWith('"') && written.length > 1 ? -1 : undefined).replaceAll('""', '"') : written.toUpperCase();
+/** A name as the catalog stores it: as written when quoted, folded when
+ *  not; on PostgreSQL each part of a qualified name so */
+export function stored(written: string, fold: Fold = "upper"): string {
+  if (fold === "lower") return parts(written).map((part) => storedPart(part, fold)).join(".");
+  return storedPart(written, fold);
+}
+
+function storedPart(written: string, fold: Fold): string {
+  if (written.startsWith('"')) return written.slice(1, written.endsWith('"') && written.length > 1 ? -1 : undefined).replaceAll('""', '"');
+  return fold === "upper" ? written.toUpperCase() : written.toLowerCase();
+}
+
+/** A qualified name's parts, split at the dots outside quotes */
+function parts(written: string): string[] {
+  return written.match(new RegExp(NAME, "g")) ?? [written];
 }
 
 /** The text with its strings and comments blanked, every position kept */
@@ -55,40 +78,41 @@ function closing(text: string, open: number): number {
 }
 
 /** The sources of the statement around `pos` */
-export function sources(text: string, pos: number): Source[] {
+export function sources(text: string, pos: number, fold: Fold = "upper"): Source[] {
+  const item = fold === "lower" ? QUALIFIED_ITEM : ITEM;
   const clean = blanked(text);
   const { from, to } = statementAt(clean, pos);
   const statement = clean.slice(from, to);
-  const found: Source[] = [];
+  const list: Source[] = [];
 
   LEAD.lastIndex = 0;
   for (let lead = LEAD.exec(statement); lead; lead = LEAD.exec(statement)) {
     let at = LEAD.lastIndex;
     // FROM takes a list: `from A x, B y`
     for (;;) {
-      ITEM.lastIndex = at;
-      const item = ITEM.exec(statement);
-      if (!item || NOT_A_NAME.has(item[1].toLowerCase())) break;
-      at = ITEM.lastIndex;
+      item.lastIndex = at;
+      const found = item.exec(statement);
+      if (!found || NOT_A_NAME.has(found[1].toLowerCase())) break;
+      at = item.lastIndex;
       // A selectable procedure's arguments, or an INSERT's columns
       const paren = /\s*\(/y;
       paren.lastIndex = at;
       if (paren.test(statement)) {
         at = closing(statement, paren.lastIndex - 1);
         if (at < 0) {
-          found.push({ relation: stored(item[1]), written: item[1] });
+          list.push({ relation: stored(found[1], fold), written: found[1] });
           break;
         }
       }
-      const source: Source = { relation: stored(item[1]), written: item[1] };
+      const source: Source = { relation: stored(found[1], fold), written: found[1] };
       ALIAS.lastIndex = at;
       const alias = ALIAS.exec(statement);
       if (alias && !NOT_A_NAME.has(alias[1].toLowerCase())) {
-        source.alias = stored(alias[1]);
+        source.alias = stored(alias[1], fold);
         source.written = alias[1];
         at = ALIAS.lastIndex;
       }
-      found.push(source);
+      list.push(source);
       const comma = /\s*,/y;
       comma.lastIndex = at;
       if (lead[1].toLowerCase() !== "from" || !comma.test(statement)) break;
@@ -96,13 +120,14 @@ export function sources(text: string, pos: number): Source[] {
     }
     LEAD.lastIndex = Math.max(at, LEAD.lastIndex);
   }
-  return found;
+  return list;
 }
 
-/** The name before the dot that ends `before`, as the catalog stores it */
-export function qualifier(before: string): string | null {
-  const m = new RegExp(String.raw`(${NAME})\s*\.\s*$`).exec(before);
-  return m ? stored(m[1]) : null;
+/** The name before the dot that ends `before`, as the catalog stores it:
+ *  on PostgreSQL a schema, or a relation with its schema */
+export function qualifier(before: string, fold: Fold = "upper"): string | null {
+  const m = new RegExp(String.raw`(${fold === "lower" ? QUALIFIED : NAME})\s*\.\s*$`).exec(before);
+  return m ? stored(m[1], fold) : null;
 }
 
 /** A foreign key: `from` holds it, `to` has the key it points at */
@@ -135,7 +160,9 @@ const NOT_AN_ALIAS = new Set("as at by do if in is no of on or to".split(" "));
  */
 export function aliasFor(relation: string, taken: Iterable<string>, upper = false): string {
   const used = new Set([...taken].map((name) => name.toUpperCase()));
+  // A schema in front is not part of the name
   const initials = relation
+    .slice(relation.lastIndexOf(".") + 1)
     .split(/[^A-Za-z0-9]+/)
     .filter((part) => /^[A-Za-z]/.test(part))
     .map((part) => part[0])

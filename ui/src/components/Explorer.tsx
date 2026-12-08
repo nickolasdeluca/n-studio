@@ -2,11 +2,11 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { folderActions, kindActions, objectActions, registrationActions } from "../actions";
 import { openObject } from "../dock";
-import { errorText, serverSummary, type ObjectKind, type RegistrationView } from "../api";
+import { errorText, serverSummary, type ObjectKind, type RegistrationView, type TreeKind } from "../api";
 import { t } from "../i18n";
 import { Icon, kindColor } from "../icons";
-import { keys, useStore, type NodeKey, type Selection } from "../store";
-import { useContextMenu } from "./ContextMenu";
+import { keys, objectsOf, quoteSchema, useStore, type NodeKey, type Selection } from "../store";
+import { useContextMenu, type MenuItem } from "./ContextMenu";
 
 /** One visible line of the tree */
 interface Row {
@@ -91,38 +91,60 @@ export function Explorer() {
       const tree = trees[r.id];
       if (tree?.error) rows.push(placeholder(`${key}/e`, depth + 1, tree.error, true));
       else if (!tree?.data) rows.push(placeholder(`${key}/l`, depth + 1, t("Loading…")));
-      for (const k of tree?.data ?? []) {
-        const kindKey = keys.kind(r.id, k.kind);
+      const kind = (k: TreeKind, depth: number) => {
+        const kindKey = keys.kind(r.id, k.kind, k.schema);
         const kindOpen = k.count > 0 && !!expanded[kindKey];
         rows.push({
           key: kindKey,
-          depth: depth + 1,
+          depth,
           label: t(k.label),
           detail: `(${k.count.toLocaleString()})`,
           icon: k.kind,
           expandable: k.count > 0,
           expanded: kindOpen,
-          selection: { id: r.id, kind: k.kind },
+          selection: { id: r.id, kind: k.kind, schema: k.schema },
           dim: k.count === 0,
         });
-        if (!kindOpen) continue;
-        const list = objects[`${r.id}:${k.kind}`];
-        if (list?.error) rows.push(placeholder(`${kindKey}/e`, depth + 2, list.error, true));
-        else if (!list?.data) rows.push(placeholder(`${kindKey}/l`, depth + 2, t("Loading…")));
+        if (!kindOpen) return;
+        const list = objectsOf(r.id, k.kind, k.schema, objects);
+        if (list?.error) rows.push(placeholder(`${kindKey}/e`, depth + 1, list.error, true));
+        else if (!list?.data) rows.push(placeholder(`${kindKey}/l`, depth + 1, t("Loading…")));
         for (const o of list?.data ?? []) {
           rows.push({
             key: keys.object(r.id, k.kind, o.name),
-            depth: depth + 2,
-            label: o.name,
+            depth: depth + 1,
+            label: o.label ?? o.name,
             detail: o.parent ?? undefined,
             title: o.description ?? undefined,
             icon: k.kind,
             expandable: false,
             expanded: false,
-            selection: { id: r.id, kind: k.kind, object: o.name },
+            selection: { id: r.id, kind: k.kind, object: o.name, schema: k.schema },
           });
         }
+      };
+      // PostgreSQL's schemas come first, each holding its kinds; then what
+      // the database holds beside them. Firebird's kinds have no schema.
+      const schemas = [...new Set((tree?.data ?? []).flatMap((k) => (k.schema === undefined ? [] : [k.schema])))];
+      for (const schema of schemas) {
+        const schemaKey = keys.schema(r.id, schema);
+        const schemaOpen = !!expanded[schemaKey];
+        const inIt = (tree?.data ?? []).filter((k) => k.schema === schema);
+        const total = inIt.reduce((n, k) => n + k.count, 0);
+        rows.push({
+          key: schemaKey,
+          depth: depth + 1,
+          label: schema,
+          detail: `(${total.toLocaleString()})`,
+          icon: "schema",
+          expandable: true,
+          expanded: schemaOpen,
+          selection: { id: r.id, schema },
+          dim: total === 0,
+        });
+        if (schemaOpen) for (const k of inIt) kind(k, depth + 2);
       }
+      for (const k of tree?.data ?? []) if (k.schema === undefined) kind(k, depth + 1);
     };
     const list = (folder: Folder) => {
       for (const item of folder.items) {
@@ -258,7 +280,7 @@ export function Explorer() {
     toggle(row.key, next);
     // A kind's objects load when it opens
     if (next && row.selection?.kind && !row.selection.object) {
-      void useStore.getState().loadObjects(row.selection.id, row.selection.kind as ObjectKind);
+      void useStore.getState().loadObjects(row.selection.id, row.selection.kind as ObjectKind, row.selection.schema);
     }
   };
 
@@ -449,14 +471,17 @@ export function Explorer() {
                 if (row.folder) showMenu(e.clientX, e.clientY, folderActions(row.folder));
                 if (!row.selection) return;
                 select(row.selection);
-                const { id, kind, object } = row.selection;
+                const { id, kind, object, schema } = row.selection;
                 const refresh = { label: t("Refresh"), icon: "refresh", onSelect: () => void useStore.getState().refresh(id) };
+                const then = (items: (MenuItem | "separator")[]) => [...items, ...(items.length ? ["separator" as const] : []), refresh];
                 const items =
                   kind && object
-                    ? [...objectActions(id, [{ kind, name: object }]), "separator" as const, refresh]
+                    ? then(objectActions(id, [{ kind, name: object }]))
                     : kind
-                      ? [...kindActions(id, kind, trees[id]?.data?.find((k) => k.kind === kind)?.singular ?? kind), "separator" as const, refresh]
-                      : registrationActions(id);
+                      ? then(kindActions(id, kind, trees[id]?.data?.find((k) => k.kind === kind)?.singular ?? kind))
+                      : schema !== undefined
+                        ? then(objectActions(id, [{ kind: "schema", name: quoteSchema(schema) }]))
+                        : registrationActions(id);
                 showMenu(e.clientX, e.clientY, items);
               }}
             >
@@ -542,7 +567,8 @@ function placeholder(key: string, depth: number, label: string, error = false): 
 
 function keyOf(s: Selection): NodeKey {
   if (s.object && s.kind) return keys.object(s.id, s.kind, s.object);
-  if (s.kind) return keys.kind(s.id, s.kind);
+  if (s.kind) return keys.kind(s.id, s.kind, s.schema);
+  if (s.schema !== undefined) return keys.schema(s.id, s.schema);
   return keys.registration(s.id);
 }
 

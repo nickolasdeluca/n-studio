@@ -16,22 +16,27 @@ export function ObjectList() {
   const registration = useStore((s) => s.registrations.find((r) => r.id === selection?.id));
   const server = useStore((s) => (selection ? s.servers[selection.id] : undefined));
   const tree = useStore((s) => (selection ? s.trees[selection.id] : undefined));
-  const list = useObjects(selection?.id, selection?.kind);
+  const list = useObjects(selection?.id, selection?.kind, selection?.schema);
 
   if (!selection || !registration) return <Empty text={t("Select a database in the explorer.")} />;
   if (!server) return <Empty text={t("{name} is not connected.", { name: registration.name })} />;
 
   if (!selection.kind) {
-    return <KindSummary id={selection.id} kinds={tree?.data ?? []} loading={!tree?.data && !tree?.error} />;
+    // A PostgreSQL database shows its schemas' kinds when a schema is
+    // selected, and what it holds beside them otherwise
+    const kinds = (tree?.data ?? []).filter((k) => k.schema === selection.schema);
+    return <KindSummary id={selection.id} schema={selection.schema} kinds={kinds} loading={!tree?.data && !tree?.error} />;
   }
-  const kind = tree?.data?.find((k) => k.kind === selection.kind);
+  const kind = tree?.data?.find((k) => k.kind === selection.kind && k.schema === selection.schema);
   if (list?.error) return <Empty text={list.error} error />;
+  const label = kind ? t(kind.label) : selection.kind;
   return (
     <Objects
-      key={`${selection.id}:${selection.kind}`}
+      key={`${selection.id}:${selection.kind}:${selection.schema ?? ""}`}
       id={selection.id}
       kind={selection.kind}
-      label={kind ? t(kind.label) : selection.kind}
+      schema={selection.schema}
+      label={selection.schema === undefined ? label : `${selection.schema} · ${label}`}
       objects={list?.data}
       selected={selection.object}
     />
@@ -41,11 +46,12 @@ export function ObjectList() {
 function Objects(props: {
   id: string;
   kind: string;
+  schema?: string;
   label: string;
   objects?: DbObject[];
   selected?: string;
 }) {
-  const { id, kind, label, objects, selected } = props;
+  const { id, kind, schema, label, objects, selected } = props;
   const [filter, setFilter] = useState("");
   const deferred = useDeferredValue(filter.trim().toUpperCase());
   const scroller = useRef<HTMLDivElement>(null);
@@ -56,7 +62,7 @@ function Objects(props: {
         (o) =>
           !deferred ||
           // Quoted names can be mixed-case
-          o.name.toUpperCase().includes(deferred) ||
+          (o.label ?? o.name).toUpperCase().includes(deferred) ||
           o.parent?.toUpperCase().includes(deferred) ||
           o.description?.toUpperCase().includes(deferred),
       ),
@@ -83,10 +89,11 @@ function Objects(props: {
 
   const reveal = (name: string) => {
     const s = useStore.getState();
-    s.select({ id, kind, object: name });
+    s.select({ id, kind, object: name, schema });
     // Reveal it in the tree, too
     s.toggle(keys.registration(id), true);
-    s.toggle(keys.kind(id, kind), true);
+    if (schema !== undefined) s.toggle(keys.schema(id, schema), true);
+    s.toggle(keys.kind(id, kind, schema), true);
   };
 
   const choose = (o: DbObject, e: React.MouseEvent) => {
@@ -189,7 +196,7 @@ function Objects(props: {
                 onContextMenu={(e) => menu(o, e)}
                 title={o.description ?? undefined}
               >
-                <span className="truncate">{o.name}</span>
+                <span className="truncate">{o.label ?? o.name}</span>
                 {hasParent && <span className="truncate text-muted">{o.parent}</span>}
                 <span className="truncate text-muted">{o.description?.split("\n")[0]}</span>
               </div>
@@ -204,7 +211,7 @@ function Objects(props: {
   );
 }
 
-function KindSummary({ id, kinds, loading }: { id: string; kinds: TreeKind[]; loading: boolean }) {
+function KindSummary({ id, schema, kinds, loading }: { id: string; schema?: string; kinds: TreeKind[]; loading: boolean }) {
   if (loading) return <Empty text={t("Loading…")} />;
   return (
     <div className="scroll-thin h-full overflow-auto bg-panel">
@@ -216,7 +223,7 @@ function KindSummary({ id, kinds, loading }: { id: string; kinds: TreeKind[]; lo
         <div
           key={k.kind}
           className="grid h-[22px] grid-cols-[1fr_6rem] items-center px-2 hover:bg-hover"
-          onDoubleClick={() => useStore.getState().select({ id, kind: k.kind })}
+          onDoubleClick={() => useStore.getState().select({ id, kind: k.kind, schema })}
         >
           <span className="flex items-center gap-1.5">
             <Icon name={k.kind} className={kindColor[k.kind]} />

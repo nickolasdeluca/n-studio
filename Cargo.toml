@@ -4,6 +4,7 @@ members = [
     "crates/db-types",
     "crates/pg-core",
     "crates/pg-sql",
+    "crates/pg-meta",
     "crates/fb-core",
     "crates/fb-meta",
     "crates/fb-sql",
@@ -35,6 +36,7 @@ db-types = { path = "crates/db-types" }
 fb-core = { path = "crates/fb-core" }
 pg-core = { path = "crates/pg-core" }
 pg-sql = { path = "crates/pg-sql" }
+pg-meta = { path = "crates/pg-meta" }
 fb-meta = { path = "crates/fb-meta" }
 fb-sql = { path = "crates/fb-sql" }
 
