@@ -13,6 +13,7 @@ import {
   type ExportOptions,
   type FileFormat,
   type Isolation,
+  type Registration,
   type ResultView,
   type ScriptProblem,
   type StatementRange,
@@ -27,7 +28,7 @@ import { askParams, forgetParams, paramFields } from "./params";
 import { editCount, noEdits, type RowEdits } from "./rowEdits";
 import { selectEditing, tableOf, type SelectEditing } from "./selectEdit";
 import { blanked, sources } from "./sqlScope";
-import { useStore } from "./store";
+import { engineOf } from "./store";
 
 /** Rows fetched with the execute, and per page as the grid scrolls */
 export const PAGE = 200;
@@ -199,8 +200,7 @@ const postgresIsolations: { value: Isolation; label: string }[] = [
 
 /** The isolation levels a registration's engine has */
 export function isolationsOf(registration: string): { value: Isolation; label: string }[] {
-  const engine = useStore.getState().registrations.find((r) => r.id === registration)?.engine;
-  return engine === "postgres" ? postgresIsolations : firebirdIsolations;
+  return engineOf(registration) === "postgres" ? postgresIsolations : firebirdIsolations;
 }
 
 /** The tab's transaction options, with an isolation level its engine has:
@@ -388,7 +388,7 @@ export const useEditors = create<State>()((set, get) => {
       if (!start || start.running) return;
       patch(id, { running: true, ranOn: start.page });
       try {
-        const statements = await pick(mode, input);
+        const statements = await pick(mode, input, engineOf(start.registration));
         if (statements.length === 0) {
           log(id, "info", t("Nothing to execute."));
           return;
@@ -401,6 +401,10 @@ export const useEditors = create<State>()((set, get) => {
           if (statement.kind.type === "set_term") continue;
           if (statement.kind.type === "isql") {
             log(id, "info", t("Skipped an isql command: {sql}", { sql: summary(statement.sql) }), range);
+            continue;
+          }
+          if (statement.kind.type === "psql") {
+            log(id, "info", t("Skipped a psql command: {sql}", { sql: summary(statement.sql) }), range);
             continue;
           }
           const ran = await runOne(id, statement.sql, single, range);
@@ -421,6 +425,10 @@ export const useEditors = create<State>()((set, get) => {
     async runScript(id, input, onError) {
       const start = get().tabs[id];
       if (!start || start.running) return;
+      if (engineOf(start.registration) === "postgres") {
+        log(id, "info", t("Executing as a script is not available on PostgreSQL yet: Execute All runs the statements one by one."));
+        return;
+      }
       const selected = input.from !== input.to;
       const offset = selected ? input.from : 0;
       const text = selected ? input.text.slice(input.from, input.to) : input.text;
@@ -689,9 +697,9 @@ export const useEditors = create<State>()((set, get) => {
         patch(id, { tx });
         tab = get().tabs[id]!;
       }
-      // No ? and no : is no parameter, without asking the backend
+      // No ?, : or $ is no parameter, without asking the backend
       let bound = { sql, names: [] as (string | null)[] };
-      if (/[?:]/.test(sql)) bound = await api.statementParameters(sql);
+      if (/[?:$]/.test(sql)) bound = await api.statementParameters(sql, engineOf(tab.registration));
       let params: (string | null)[] = [];
       if (bound.names.length > 0) {
         const types = await api.editorDescribe(tab.registration, tab.tx!, bound.sql);
@@ -748,11 +756,11 @@ interface Picked {
 }
 
 /** The statements a run covers: those in the selection, or by the cursor */
-async function pick(mode: RunMode, input: RunInput): Promise<Picked[]> {
+async function pick(mode: RunMode, input: RunInput, dialect: Registration["engine"]): Promise<Picked[]> {
   const selected = input.from !== input.to;
   const offset = selected ? input.from : 0;
   const text = selected ? input.text.slice(input.from, input.to) : input.text;
-  const all = (await api.sqlStatements(text)).map((s) => ({
+  const all = (await api.sqlStatements(text, dialect)).map((s) => ({
     sql: text.slice(s.from, s.to),
     from: s.from + offset,
     to: s.to + offset,

@@ -15,7 +15,7 @@ import { formatLabel, pageName, saveEditor } from "../scripts";
 import { request } from "../pending";
 import { sessionChanged } from "../session";
 import { sqlExtensions } from "../sqlView";
-import { useStore } from "../store";
+import { engineOf, useStore } from "../store";
 import { useContextMenu } from "./ContextMenu";
 import type { GridCursor } from "./ResultGrid";
 import { HistoryPane } from "./HistoryPane";
@@ -46,6 +46,11 @@ function cancelKey(id: string) {
 /** The mounted editors, by tab: what Format lays out */
 const views = new Map<string, EditorView>();
 const format = (id: string) => {
+  const tab = useEditors.getState().tabs[id];
+  if (tab && engineOf(tab.registration) === "postgres") {
+    useStore.getState().setNotice(t("The formatter knows Firebird's SQL only, so far"));
+    return true;
+  }
   const view = views.get(id);
   if (view) void formatEditor(view);
   return !!view;
@@ -473,12 +478,23 @@ function EditorToolbar(props: { tab: EditorTab; run(mode: RunMode | "script"): u
   const s = useEditors.getState();
   const busy = tab.running || !connected;
   const active = tab.tx !== null;
+  // The script runner and the formatter know Firebird's SQL only, so far
+  const postgres = engineOf(tab.registration) === "postgres";
   return (
     <div className="flex h-8 shrink-0 items-center gap-0.5 border-b border-line bg-panel-2 px-1.5">
       <Tool icon="run" label={withKey(t("Execute"), "editor.run")} disabled={busy} onClick={() => run("current")} accent />
       <Tool icon="run-cursor" label={withKey(t("Execute to Cursor"), "editor.runToCursor")} disabled={busy} onClick={() => run("to_cursor")} />
       <Tool icon="run-all" label={withKey(t("Execute All"), "editor.runAll")} disabled={busy} onClick={() => run("all")} />
-      <Tool icon="script" label={`${withKey(t("Execute as Script"), "editor.runScript")}: ${t("every statement, errors logged")}`} disabled={busy} onClick={() => run("script")} />
+      <Tool
+        icon="script"
+        label={
+          postgres
+            ? t("Executing as a script is not available on PostgreSQL yet")
+            : `${withKey(t("Execute as Script"), "editor.runScript")}: ${t("every statement, errors logged")}`
+        }
+        disabled={busy || postgres}
+        onClick={() => run("script")}
+      />
       <button
         title={t("Script Options")}
         aria-label={t("Script Options")}
@@ -499,7 +515,8 @@ function EditorToolbar(props: { tab: EditorTab; run(mode: RunMode | "script"): u
       </button>
       <Tool
         icon="format"
-        label={withKey(t("Format the selection, or all of the text"), "editor.format")}
+        label={postgres ? t("The formatter knows Firebird's SQL only, so far") : withKey(t("Format the selection, or all of the text"), "editor.format")}
+        disabled={postgres}
         onClick={() => format(tab.id)}
       />
       <button

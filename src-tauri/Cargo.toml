@@ -23,6 +23,7 @@ fb-core = { workspace = true }
 fb-meta = { workspace = true }
 fb-sql = { workspace = true }
 pg-core = { workspace = true }
+pg-sql = { workspace = true }
 rusqlite = { version = "0.42.0", features = ["bundled"] }
 portable-pty = "0.9"
 tiny_http = "0.12"
