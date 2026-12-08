@@ -23,8 +23,8 @@ import { Decoration, EditorView, keymap, ViewPlugin, type Command, type Decorati
 import { api, type CatalogRelation, type CompletionCatalog, type DiagramReference, type ObjectKind, type Word } from "./api";
 import { firebirdDialect } from "./firebird";
 import { t } from "./i18n";
-import { blanked, joinsFor, qualifier, sources, statementAt, stored, type Source } from "./sqlScope";
-import { useStore } from "./store";
+import { blanked, joinsFor, qualifier, sources, statementAt, stored, type Fold, type Source } from "./sqlScope";
+import { engineOf, useStore } from "./store";
 
 interface Names {
   relations: Map<string, CatalogRelation>;
@@ -34,8 +34,12 @@ interface Names {
    *  what is typed, and as they are listed before anything is */
   columns: Map<CatalogRelation, { typed: Completion[]; listed: Completion[] }>;
   references: DiagramReference[];
-  /** What is not a relation, by name */
-  others: Map<string, ObjectKind>;
+  /** What is not a relation, by name, and what its viewer names it */
+  others: Map<string, { kind: ObjectKind; object: string }>;
+  /** How the database folds names that are not quoted */
+  fold: Fold;
+  /** PostgreSQL's schemas that hold a relation: what `schema.` completes */
+  schemas: Set<string>;
 }
 
 /** By registration. Read when an editor first asks, and again after the
@@ -106,22 +110,26 @@ const keyBoost = (key: keyof typeof KEY_BOOST, position: number | null) =>
   KEY_BOOST[key] - Math.min(position ?? 0, 99) / 100;
 const KEY_NAMES = { primary: "PK", unique: "UK" };
 
-function names(catalog: CompletionCatalog): Names {
+function names(catalog: CompletionCatalog, fold: Fold): Names {
   const relations = new Map(catalog.relations.map((r) => [r.name, r]));
+  // What the search_path finds is also its schema's: `public.produto`
+  for (const r of catalog.relations) if (r.schema !== undefined && !r.name.includes(".")) relations.set(`${r.schema}.${r.name}`, r);
   const top = [
     ...catalog.relations.map((r) => word(r, { type: r.kind, boost: relationBoost[r.kind] })),
     ...catalog.others.filter((o) => !OPENED_ONLY.has(o.kind)).map((o) => word(o, { type: o.kind satisfies ObjectKind, boost: -1 })),
   ];
   // Of two kinds with one name, the first the catalog gives
-  const others = new Map(catalog.others.toReversed().map((o) => [o.name, o.kind]));
-  return { relations, top, columns: new Map(), references: catalog.references, others };
+  const others = new Map(catalog.others.toReversed().map((o) => [o.name, { kind: o.kind, object: o.object ?? o.name }]));
+  const schemas = new Set(catalog.relations.flatMap((r) => (r.schema === undefined ? [] : [r.schema])));
+  return { relations, top, columns: new Map(), references: catalog.references, others, fold, schemas };
 }
 
 function namesOf(registration: string): Promise<Names | null> {
   let pending = loaded.get(registration);
   if (!pending) {
     // A catalog that cannot be read completes nothing; the editor still works
-    pending = api.completionCatalog(registration).then(names, () => null);
+    const fold = foldOf(registration);
+    pending = api.completionCatalog(registration).then((catalog) => names(catalog, fold), () => null);
     loaded.set(registration, pending);
     void pending.then((n) => {
       if (loaded.get(registration) !== pending) return;
@@ -130,6 +138,11 @@ function namesOf(registration: string): Promise<Names | null> {
     });
   }
   return pending;
+}
+
+/** How a registration's database folds names */
+function foldOf(registration: string): Fold {
+  return engineOf(registration) === "postgres" ? "lower" : "upper";
 }
 
 /** Reads a registration's names before the first key asks for them */
@@ -177,7 +190,7 @@ export interface Link {
  *  `asSource` when it is where the statement says what it reads */
 function objectNamed(all: Names, name: string, inStatement: Source[], asSource: boolean): { kind: ObjectKind; name: string } | null {
   // The catalog's own tables are not in the explorer either
-  const open = (r: CatalogRelation | undefined) => (r && r.kind !== "system" ? { kind: r.kind, name: r.name } : null);
+  const open = (r: CatalogRelation | undefined) => (r && r.kind !== "system" ? { kind: r.kind, name: r.object ?? r.name } : null);
   // An alias hides a relation of the same name
   const aliased = inStatement.find((s) => s.alias === name);
   if (aliased) return open(all.relations.get(aliased.relation));
@@ -186,8 +199,8 @@ function objectNamed(all: Names, name: string, inStatement: Source[], asSource: 
   if (!asSource && inStatement.some((s) => all.relations.get(s.relation)?.columns.some((c) => c.name === name))) return null;
   const relation = all.relations.get(name);
   if (relation) return open(relation);
-  const kind = all.others.get(name);
-  return kind ? { kind, name } : null;
+  const other = all.others.get(name);
+  return other ? { kind: other.kind, name: other.object } : null;
 }
 
 /**
@@ -206,7 +219,7 @@ function linksIn(state: EditorState, all: Names, from: number, to: number): Link
   const sourcesAt = (pos: number) => {
     const statement = statementAt(clean, pos - start).from;
     let found = read.get(statement);
-    if (!found) read.set(statement, (found = sources(text, pos - start)));
+    if (!found) read.set(statement, (found = sources(text, pos - start, all.fold)));
     return found;
   };
   const links: Link[] = [];
@@ -216,10 +229,13 @@ function linksIn(state: EditorState, all: Names, from: number, to: number): Link
     enter(node) {
       if (node.name !== "Identifier" && node.name !== "QuotedIdentifier") return;
       const line = doc.lineAt(node.from);
-      // After a dot it is a column, or a package's member
-      if (qualifier(line.text.slice(0, node.from - line.from))) return;
+      // After a dot it is a column, or a package's member; on PostgreSQL,
+      // after a schema's, what the schema holds
+      const before = qualifier(line.text.slice(0, node.from - line.from), all.fold);
+      if (before !== null && !all.schemas.has(before)) return;
       const asSource = SOURCE_LEAD.test(clean.slice(Math.max(0, node.from - start - 40), node.from - start));
-      const object = objectNamed(all, stored(doc.sliceString(node.from, node.to)), sourcesAt(node.from), asSource);
+      const name = stored(doc.sliceString(node.from, node.to), all.fold);
+      const object = objectNamed(all, before === null ? name : `${before}.${name}`, sourcesAt(node.from), asSource);
       if (object) links.push({ from: node.from, to: node.to, ...object });
     },
   });
@@ -352,14 +368,15 @@ async function complete(context: CompletionContext, registration: string | undef
   }
 
   const line = doc.lineAt(from);
-  const parent = qualifier(doc.sliceString(line.from, from));
+  const fold = foldOf(registration);
+  const parent = qualifier(doc.sliceString(line.from, from), fold);
   if (!parent && from === context.pos && !context.explicit) return null;
 
   const all = await namesOf(registration);
   if (!all || context.aborted) return null;
 
   const start = Math.max(0, context.pos - REACH);
-  const inReach = sources(doc.sliceString(start, Math.min(doc.length, context.pos + REACH)), context.pos - start);
+  const inReach = sources(doc.sliceString(start, Math.min(doc.length, context.pos + REACH)), context.pos - start, fold);
   const bare = from === context.pos;
   const result = (options: Completion[]): CompletionResult =>
     quoted ? { from, to, options: options.map(inQuotes), validFor: QUOTED } : { from, options, validFor: bare ? NOTHING : WORD };
@@ -368,7 +385,9 @@ async function complete(context: CompletionContext, registration: string | undef
     // An alias hides a relation of the same name
     const aliased = inReach.find((s) => s.alias === parent);
     const relation = all.relations.get(aliased ? aliased.relation : parent);
-    return relation ? result(columnsOf(all, relation, bare)) : null;
+    if (relation) return result(columnsOf(all, relation, bare));
+    // After a PostgreSQL schema, what it holds, named without it
+    return all.schemas.has(parent) ? result(inSchema(all, parent)) : null;
   }
 
   const here: Completion[] = [];
@@ -385,10 +404,31 @@ async function complete(context: CompletionContext, registration: string | undef
   // After JOIN, what the foreign keys of the statement's tables lead to
   // comes first, written with its alias and its condition
   if (!quoted && /\bjoin\s+$/i.test(doc.sliceString(Math.max(start, from - 200), from))) {
-    const others = sources(doc.sliceString(start, from) + doc.sliceString(context.pos, Math.min(doc.length, context.pos + REACH)), from - start);
+    const others = sources(doc.sliceString(start, from) + doc.sliceString(context.pos, Math.min(doc.length, context.pos + REACH)), from - start, fold);
     here.unshift(...joins(all, others));
   }
   return result(here.length ? [...here, ...all.top] : all.top);
+}
+
+/** A PostgreSQL schema's relations and other objects, as they complete
+ *  after `schema.`: by their own names */
+function inSchema(all: Names, schema: string): Completion[] {
+  const prefix = `${schema}.`;
+  const options: Completion[] = [];
+  const seen = new Set<string>();
+  for (const [name, r] of all.relations) {
+    if (r.schema !== schema || seen.has(r.object ?? r.name)) continue;
+    seen.add(r.object ?? r.name);
+    const own = name.startsWith(prefix) ? name.slice(prefix.length) : name;
+    const sql = (r.object ?? r.sql).slice((r.object ?? r.sql).lastIndexOf(".") + 1);
+    options.push(word({ name: own, sql }, { type: r.kind, boost: relationBoost[r.kind] }));
+  }
+  for (const [name, o] of all.others) {
+    if (!name.startsWith(prefix) || OPENED_ONLY.has(o.kind)) continue;
+    const own = name.slice(prefix.length);
+    options.push(word({ name: own, sql: /^[a-z_][a-z0-9_$]*$/.test(own) ? own : `"${own.replaceAll('"', '""')}"` }, { type: o.kind, boost: -1 }));
+  }
+  return options;
 }
 
 /** The joins the foreign keys offer, each as the text that writes it */

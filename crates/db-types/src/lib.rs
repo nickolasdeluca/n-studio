@@ -2,6 +2,7 @@
 //! they come in, exact decimals, and what an SQL editor works with. The engines' crates produce these and
 //! depend on nothing of each other; the app and the UI read only these.
 
+pub mod catalog;
 mod column;
 mod decimal;
 mod editor;

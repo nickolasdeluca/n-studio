@@ -266,7 +266,7 @@ pub(crate) fn row_values(row: &postgres::Row) -> crate::Result<Vec<Value>> {
 }
 
 /// A value as the server would read it back as text
-pub(crate) fn text_of(value: &Value) -> String {
+pub fn text_of(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::Integer(i) => i.to_string(),

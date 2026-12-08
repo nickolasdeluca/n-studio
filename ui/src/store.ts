@@ -27,14 +27,17 @@ interface Loadable<T> {
   error?: string;
 }
 
-/** A tree row, by key: `r:<id>`, `k:<id>:<kind>`, `o:<id>:<kind>:<name>` */
+/** A tree row, by key: `r:<id>`, `s:<id>:<schema>`, `k:<id>:<kind>` (with
+ *  `\u0001<schema>` on PostgreSQL), `o:<id>:<kind>:<name>` */
 export type NodeKey = string;
 
 export const keys = {
   registration: (id: string) => `r:${id}`,
   /** A folder of registrations, by its path. Open unless it was closed. */
   folder: (path: string[]) => `f:${path.join("\u0001")}`,
-  kind: (id: string, kind: ObjectKind) => `k:${id}:${kind}`,
+  /** A PostgreSQL schema */
+  schema: (id: string, schema: string) => `s:${id}:${schema}`,
+  kind: (id: string, kind: ObjectKind, schema?: string) => `k:${id}:${kind}${schema === undefined ? "" : `\u0001${schema}`}`,
   object: (id: string, kind: ObjectKind, name: string) => `o:${id}:${kind}:${name}`,
 };
 
@@ -93,9 +96,11 @@ export type Dialog =
    *  the viewers closing */
   | { type: "discard"; viewers: string[]; action?: PendingAction };
 
-/** What the tree has selected: a registration, and maybe a kind and object */
+/** What the tree has selected: a registration, and maybe a kind and object;
+ *  on PostgreSQL the schema they are in, or a schema alone */
 export interface Selection {
   id: string;
+  schema?: string;
   kind?: ObjectKind;
   object?: string;
 }
@@ -128,7 +133,7 @@ interface State {
   /** Asks first when editors on it have active transactions, unless `force` */
   disconnect(id: string, force?: boolean): Promise<void>;
   refresh(id: string): Promise<void>;
-  loadObjects(id: string, kind: ObjectKind): Promise<void>;
+  loadObjects(id: string, kind: ObjectKind, schema?: string): Promise<void>;
   /** `passwordOf`: a registration whose password to keep, when none is given */
   saveRegistration(registration: Registration, password: string | null, passwordOf?: string | null): Promise<Registration>;
   deleteRegistration(id: string): Promise<void>;
@@ -162,7 +167,8 @@ function keepClosedFolders(expanded: Record<NodeKey, boolean>) {
   }
 }
 
-const objectsKey = (id: string, kind: ObjectKind) => `${id}:${kind}`;
+const objectsKey = (id: string, kind: ObjectKind, schema?: string) =>
+  `${id}:${kind}${schema === undefined ? "" : `\u0001${schema}`}`;
 
 /** Everything cached for a registration's connection, dropped on disconnect */
 function forget<T>(map: Record<string, T>, id: string): Record<string, T> {
@@ -210,7 +216,7 @@ export const useStore = create<State>()((set, get) => ({
 
   select(selection) {
     set({ selection });
-    if (selection?.kind && get().servers[selection.id]) void get().loadObjects(selection.id, selection.kind);
+    if (selection?.kind && get().servers[selection.id]) void get().loadObjects(selection.id, selection.kind, selection.schema);
   },
 
   toggle(key, open) {
@@ -269,21 +275,23 @@ export const useStore = create<State>()((set, get) => ({
     set((s) => ({ objects: forget(s.objects, id) }));
     await loadTree(id);
     const sel = get().selection;
-    if (sel?.id === id && sel.kind) await get().loadObjects(id, sel.kind);
+    if (sel?.id === id && sel.kind) await get().loadObjects(id, sel.kind, sel.schema);
     // Expanded kinds show their objects in the tree: reload those too
+    const prefix = `k:${id}:`;
     for (const key of Object.keys(get().expanded)) {
-      const [tag, rid, kind] = key.split(":");
-      if (tag === "k" && rid === id && get().expanded[key] && kind !== sel?.kind) void get().loadObjects(id, kind);
+      if (!key.startsWith(prefix) || !get().expanded[key]) continue;
+      const [kind, schema] = key.slice(prefix.length).split("\u0001");
+      if (kind !== sel?.kind || schema !== sel?.schema) void get().loadObjects(id, kind, schema);
     }
   },
 
-  async loadObjects(id, kind) {
-    const key = objectsKey(id, kind);
+  async loadObjects(id, kind, schema) {
+    const key = objectsKey(id, kind, schema);
     const current = get().objects[key];
     if (current?.loading || current?.data) return;
     set((s) => ({ objects: { ...s.objects, [key]: { loading: true } } }));
     try {
-      const data = await api.objectList(id, kind);
+      const data = await api.objectList(id, kind, schema);
       set((s) => ({ objects: { ...s.objects, [key]: { data, loading: false } } }));
     } catch (e) {
       set((s) => ({ objects: { ...s.objects, [key]: { loading: false, error: errorText(e) } } }));
@@ -342,12 +350,25 @@ export const useStore = create<State>()((set, get) => ({
   },
 }));
 
-export function objectsOf(id: string, kind: ObjectKind): Loadable<DbObject[]> | undefined {
-  return useStore.getState().objects[objectsKey(id, kind)];
+/** The objects of a kind, as loaded: from `objects` when given, the
+ *  store's own otherwise */
+export function objectsOf(
+  id: string,
+  kind: ObjectKind,
+  schema?: string,
+  objects: Record<string, Loadable<DbObject[]>> = useStore.getState().objects,
+): Loadable<DbObject[]> | undefined {
+  return objects[objectsKey(id, kind, schema)];
 }
 
-export function useObjects(id: string | undefined, kind: ObjectKind | undefined) {
-  return useStore((s) => (id && kind ? s.objects[objectsKey(id, kind)] : undefined));
+export function useObjects(id: string | undefined, kind: ObjectKind | undefined, schema?: string) {
+  return useStore((s) => (id && kind ? s.objects[objectsKey(id, kind, schema)] : undefined));
+}
+
+/** A PostgreSQL schema's name as SQL writes it, which is how its viewer
+ *  names it: bare when it reads back so */
+export function quoteSchema(schema: string): string {
+  return /^[a-z_][a-z0-9_$]*$/.test(schema) ? schema : `"${schema.replaceAll('"', '""')}"`;
 }
 
 async function refreshRegistrations() {

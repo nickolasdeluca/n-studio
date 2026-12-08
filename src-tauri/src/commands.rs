@@ -160,6 +160,10 @@ pub struct TreeKind {
     /// One of the kind: "Table"
     singular: &'static str,
     count: u64,
+    /// The schema it is in, on PostgreSQL; `None` for what the database
+    /// itself holds, and for every kind on Firebird
+    #[serde(skip_serializing_if = "Option::is_none")]
+    schema: Option<String>,
 }
 
 #[tauri::command]
@@ -323,21 +327,39 @@ pub fn disconnect(state: State<'_, AppState>, id: String) {
 #[tauri::command]
 pub async fn explorer_tree(app: AppHandle, id: String) -> AppResult<Vec<TreeKind>> {
     blocking(app, move |state| {
-        // PostgreSQL's catalog is read from step 6 of M13 on
-        let Session::Firebird { conn, .. } = state.session(&id)? else { return Ok(Vec::new()) };
-        Ok(fb_meta::counts(&conn)?
-            .into_iter()
-            .map(|(kind, count)| TreeKind { kind, label: kind.label(), singular: kind.singular(), count })
-            .collect())
+        let tree = |kind: ObjectKind, count, schema| TreeKind {
+            kind,
+            label: kind.label(),
+            singular: kind.singular(),
+            count,
+            schema,
+        };
+        Ok(match state.session(&id)? {
+            Session::Firebird { conn, .. } => {
+                fb_meta::counts(&conn)?.into_iter().map(|(kind, count)| tree(kind, count, None)).collect()
+            }
+            Session::Postgres { conn, .. } => {
+                pg_meta::counts(&conn)?.into_iter().map(|c| tree(c.kind, c.count, c.schema)).collect()
+            }
+        })
     })
     .await
 }
 
+/// The objects of a kind; on PostgreSQL, those in `schema`, or the
+/// database's own kinds without one
 #[tauri::command]
-pub async fn object_list(app: AppHandle, id: String, kind: ObjectKind) -> AppResult<Vec<DbObject>> {
+pub async fn object_list(
+    app: AppHandle,
+    id: String,
+    kind: ObjectKind,
+    schema: Option<String>,
+) -> AppResult<Vec<DbObject>> {
     blocking(app, move |state| {
-        let Session::Firebird { conn, .. } = state.session(&id)? else { return Ok(Vec::new()) };
-        Ok(fb_meta::objects(&conn, kind)?)
+        Ok(match state.session(&id)? {
+            Session::Firebird { conn, .. } => fb_meta::objects(&conn, kind)?,
+            Session::Postgres { conn, .. } => pg_meta::objects(&conn, kind, schema.as_deref())?,
+        })
     })
     .await
 }
@@ -346,8 +368,10 @@ pub async fn object_list(app: AppHandle, id: String, kind: ObjectKind) -> AppRes
 #[tauri::command]
 pub async fn completion_catalog(app: AppHandle, id: String) -> AppResult<fb_meta::complete::Catalog> {
     blocking(app, move |state| {
-        let Session::Firebird { conn, .. } = state.session(&id)? else { return Ok(Default::default()) };
-        Ok(fb_meta::complete::catalog(&conn)?)
+        Ok(match state.session(&id)? {
+            Session::Firebird { conn, .. } => fb_meta::complete::catalog(&conn)?,
+            Session::Postgres { conn, .. } => pg_meta::complete::catalog(&conn)?,
+        })
     })
     .await
 }

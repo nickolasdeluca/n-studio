@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { api, errorText, type ObjectKind, type TabContent, type TabInfo } from "./api";
 import { useEditors } from "./editors";
 import { editCount, noEdits, type RowEdits } from "./rowEdits";
+import { engineOf } from "./store";
 
 interface Loadable<T> {
   data?: T;
@@ -106,7 +107,7 @@ export const useViewers = create<State>()((set, get) => {
         edits: noEdits,
       };
       set((s) => ({ viewers: { ...s.viewers, [id]: viewer } }));
-      api.objectTabs(kind).then(
+      api.objectTabs(kind, engineOf(registration)).then(
         (tabs) => {
           patch(id, { tabs: { data: tabs, loading: false } });
           if (tabs.length > 0) get().show(id, tabs[0].id);

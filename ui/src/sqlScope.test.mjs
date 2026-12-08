@@ -118,3 +118,22 @@ test("foreign keys offer joins both ways, on every column of the key", () => {
 test("a source keeps what the statement wrote for it", () => {
   assert.deepEqual(written('select * from Pedido P join "Item" on 1 = 1').map((s) => s.written), ["P", '"Item"']);
 });
+
+test("PostgreSQL folds to lower case, and a name may carry its schema", () => {
+  assert.equal(stored("Produto", "lower"), "produto");
+  assert.equal(stored('sales."Order"', "lower"), "sales.Order");
+  assert.equal(stored('"Mixed Case" . "Odd Table"', "lower"), "Mixed Case.Odd Table");
+  const found = sources('select * from Sales.Customer c join sales."order" o on o.customer_id = c.id', 0, "lower");
+  assert.deepEqual(
+    found.map((s) => [s.relation, s.alias]),
+    [
+      ["sales.customer", "c"],
+      ["sales.order", "o"],
+    ],
+  );
+  assert.equal(qualifier("select sales.", "lower"), "sales");
+  assert.equal(qualifier("select sales.customer.", "lower"), "sales.customer");
+  // Firebird's stay as they were
+  assert.equal(qualifier("select a.b."), "B");
+  assert.equal(aliasFor("sales.order_item", []), "oi");
+});

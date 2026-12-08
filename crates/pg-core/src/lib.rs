@@ -19,3 +19,4 @@ mod value;
 pub use connection::{Connection, QueryResult, ServerInfo};
 pub use error::{Error, Result};
 pub use params::{ConnectParams, SslMode};
+pub use value::text_of;

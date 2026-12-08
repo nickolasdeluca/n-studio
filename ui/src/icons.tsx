@@ -90,6 +90,37 @@ const glyphs: Record<string, ReactNode> = {
       <path d="M12 3v10M10.2 11.2 12 13l1.8-1.8" />
     </>
   ),
+  // PostgreSQL's kinds
+  schema: (
+    <>
+      <rect x="2.2" y="2.2" width="5" height="5" rx="1" />
+      <rect x="8.8" y="2.2" width="5" height="5" rx="1" />
+      <rect x="2.2" y="8.8" width="5" height="5" rx="1" />
+      <rect x="8.8" y="8.8" width="5" height="5" rx="1" />
+    </>
+  ),
+  materialized_view: (
+    <>
+      <path d="M1.8 7s2.3-4.2 6.2-4.2S14.2 7 14.2 7s-2.3 4.2-6.2 4.2S1.8 7 1.8 7z" />
+      <circle cx="8" cy="7" r="1.7" />
+      <path d="M3 13.6h10" />
+    </>
+  ),
+  sequence: (
+    <>
+      <path d="M3 5.4h10M3 10.6h10M6.2 2.6 5.2 13.4M10.8 2.6l-1 10.8" />
+    </>
+  ),
+  type: (
+    <>
+      <path d="M3 3.2h10M8 3.2v9.6M5.8 12.8h4.4" />
+    </>
+  ),
+  extension: (
+    <>
+      <path d="M3 6h2.4a1.6 1.6 0 1 1 3.2 0H11v2.6a1.6 1.6 0 1 1 0 3.2V14H3z" />
+    </>
+  ),
   chevron: <path d="m6 4 4 4-4 4" />,
   plus: <path d="M8 3v10M3 8h10" />,
   up: <path d="M8 12.6V3.4M4.4 7 8 3.4 11.6 7" />,
@@ -191,6 +222,11 @@ export const kindColor: Record<string, string> = {
   udf: "text-[#7c5cc4]",
   role: "text-[#3b7f9e]",
   index: "text-[#64748b]",
+  schema: "text-[#d08a1e]",
+  materialized_view: "text-[#1f7f9c]",
+  sequence: "text-[#4d8a3a]",
+  type: "text-[#8a63d2]",
+  extension: "text-[#7a6a32]",
 };
 
 export function Icon({ name, ...props }: IconProps & { name: string }) {

@@ -14,6 +14,8 @@ use tauri::AppHandle;
 
 use crate::changes::{self, Action};
 use crate::commands::blocking;
+use crate::editor::Dialect;
+use crate::engine::Session;
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -28,7 +30,7 @@ pub enum Shape {
 /// One tab of a viewer, before its content is asked for
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct TabInfo {
-    id: &'static str,
+    pub(crate) id: &'static str,
     label: &'static str,
     shape: Shape,
 }
@@ -37,17 +39,17 @@ const fn tab(id: &'static str, label: &'static str, shape: Shape) -> TabInfo {
     TabInfo { id, label, shape }
 }
 
-const FIELDS: TabInfo = tab("fields", "Fields", Shape::Grid);
-const CONSTRAINTS: TabInfo = tab("constraints", "Constraints", Shape::Grid);
-const INDICES: TabInfo = tab("indices", "Indices", Shape::Grid);
-const DEPENDENCIES: TabInfo = tab("dependencies", "Dependencies", Shape::Grid);
-const TRIGGERS: TabInfo = tab("triggers", "Triggers", Shape::Grid);
-const DATA: TabInfo = tab("data", "Data", Shape::Data);
-const DESCRIPTION: TabInfo = tab("description", "Description", Shape::Text);
-const DDL: TabInfo = tab("ddl", "DDL", Shape::Sql);
-const PARAMETERS: TabInfo = tab("parameters", "Parameters", Shape::Grid);
-const PROPERTIES: TabInfo = tab("properties", "Properties", Shape::Grid);
-const GRANTS: TabInfo = tab("grants", "Grants", Shape::Grid);
+pub(crate) const FIELDS: TabInfo = tab("fields", "Fields", Shape::Grid);
+pub(crate) const CONSTRAINTS: TabInfo = tab("constraints", "Constraints", Shape::Grid);
+pub(crate) const INDICES: TabInfo = tab("indices", "Indices", Shape::Grid);
+pub(crate) const DEPENDENCIES: TabInfo = tab("dependencies", "Dependencies", Shape::Grid);
+pub(crate) const TRIGGERS: TabInfo = tab("triggers", "Triggers", Shape::Grid);
+pub(crate) const DATA: TabInfo = tab("data", "Data", Shape::Data);
+pub(crate) const DESCRIPTION: TabInfo = tab("description", "Description", Shape::Text);
+pub(crate) const DDL: TabInfo = tab("ddl", "DDL", Shape::Sql);
+pub(crate) const PARAMETERS: TabInfo = tab("parameters", "Parameters", Shape::Grid);
+pub(crate) const PROPERTIES: TabInfo = tab("properties", "Properties", Shape::Grid);
+pub(crate) const GRANTS: TabInfo = tab("grants", "Grants", Shape::Grid);
 
 /// A kind's tabs, the first being the one a viewer opens on: IBExpert's
 /// layout for tables, the source first for what is mostly source
@@ -106,8 +108,8 @@ pub(crate) const fn code(label: &'static str) -> GridColumn {
 /// An object a grid row stands for, which opening the row opens
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectRef {
-    kind: ObjectKind,
-    name: String,
+    pub(crate) kind: ObjectKind,
+    pub(crate) name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -167,30 +169,34 @@ pub enum TabContent {
     },
 }
 
-fn row(cells: Vec<Option<String>>) -> GridRow {
+pub(crate) fn row(cells: Vec<Option<String>>) -> GridRow {
     GridRow { cells, open: None, key: None }
 }
 
-fn opens(cells: Vec<Option<String>>, kind: ObjectKind, name: &str) -> GridRow {
+pub(crate) fn opens(cells: Vec<Option<String>>, kind: ObjectKind, name: &str) -> GridRow {
     GridRow { cells, open: Some(ObjectRef { kind, name: name.to_string() }), key: None }
 }
 
-fn some(text: impl Into<String>) -> Option<String> {
+pub(crate) fn some(text: impl Into<String>) -> Option<String> {
     Some(text.into())
 }
 
 /// A flag cell: checked when `on`
-fn mark(on: bool) -> Option<String> {
+pub(crate) fn mark(on: bool) -> Option<String> {
     on.then(|| "✓".to_string())
 }
 
-fn one(columns: Vec<GridColumn>, rows: Vec<GridRow>) -> TabContent {
+pub(crate) fn one(columns: Vec<GridColumn>, rows: Vec<GridRow>) -> TabContent {
     TabContent::Grid { sections: vec![GridSection::new(None, columns, rows)] }
 }
 
+/// A kind's tabs on the engine whose SQL `dialect` is
 #[tauri::command]
-pub fn object_tabs(kind: ObjectKind) -> Vec<TabInfo> {
-    tabs(kind).to_vec()
+pub fn object_tabs(kind: ObjectKind, dialect: Option<Dialect>) -> Vec<TabInfo> {
+    match dialect.unwrap_or_default() {
+        Dialect::Firebird => tabs(kind).to_vec(),
+        Dialect::Postgres => crate::pg_objects::tabs(kind).to_vec(),
+    }
 }
 
 #[tauri::command]
@@ -201,9 +207,9 @@ pub async fn object_tab(
     name: String,
     tab: String,
 ) -> AppResult<TabContent> {
-    blocking(app, move |state| {
-        let conn = state.firebird(&id)?;
-        content(&conn, kind, &name, &tab)
+    blocking(app, move |state| match state.session(&id)? {
+        Session::Firebird { conn, .. } => content(&conn, kind, &name, &tab),
+        Session::Postgres { conn, .. } => crate::pg_objects::content(&conn, kind, &name, &tab),
     })
     .await
 }
@@ -212,10 +218,19 @@ pub async fn object_tab(
 /// can run in
 #[tauri::command]
 pub async fn extract_metadata(app: AppHandle, id: String, objects: Vec<ObjectRef>) -> AppResult<String> {
-    blocking(app, move |state| {
-        let conn = state.firebird(&id)?;
-        let picked: Vec<(ObjectKind, String)> = objects.into_iter().map(|o| (o.kind, o.name)).collect();
-        Ok(fb_meta::ddl::script(&extract::selection(&conn, &picked)?))
+    blocking(app, move |state| match state.session(&id)? {
+        Session::Firebird { conn, .. } => {
+            let picked: Vec<(ObjectKind, String)> = objects.into_iter().map(|o| (o.kind, o.name)).collect();
+            Ok(fb_meta::ddl::script(&extract::selection(&conn, &picked)?))
+        }
+        // In the order picked, which is the list's
+        Session::Postgres { conn, .. } => {
+            let scripts = objects
+                .iter()
+                .map(|o| pg_meta::ddl::script(&conn, o.kind, &o.name))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(scripts.join("\n"))
+        }
     })
     .await
 }
@@ -779,7 +794,7 @@ fn held_by(list: &[Grant], views: &[String]) -> GridSection {
     )
 }
 
-fn properties(list: Vec<(&'static str, Option<String>)>) -> TabContent {
+pub(crate) fn properties(list: Vec<(&'static str, Option<String>)>) -> TabContent {
     let rows = list.into_iter().map(|(label, value)| row(vec![some(label), value])).collect();
     one(vec![text("Property"), code("Value")], rows)
 }

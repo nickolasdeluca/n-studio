@@ -92,12 +92,19 @@ export interface TreeKind {
   /** One of the kind: "Table" */
   singular: string;
   count: number;
+  /** The PostgreSQL schema it is in; none for what the database itself
+   *  holds, and on Firebird */
+  schema?: string;
 }
 
 export interface DbObject {
+  /** What names it to the server and its viewer: on PostgreSQL with its
+   *  schema, `sales."order"` */
   name: string;
   parent: string | null;
   description: string | null;
+  /** What to show where its schema is already said: `order` */
+  label?: string;
 }
 
 export interface AppError {
@@ -439,12 +446,17 @@ export interface CatalogRelation extends Word {
   /** `key` is the key the column is part of, the primary one before a unique one,
    *  and `key_position` where it is in that key, from 0 */
   columns: (Word & { type: string; key: "primary" | "unique" | null; key_position: number | null })[];
+  /** Its PostgreSQL schema: where `schema.` completes it */
+  schema?: string;
+  /** What the explorer names it, where that is not `name` */
+  object?: string;
 }
 
 /** Every name an SQL editor completes */
 export interface CompletionCatalog {
   relations: CatalogRelation[];
-  others: (Word & { kind: ObjectKind })[];
+  /** `object`: what the explorer names it, where that is not `name` */
+  others: (Word & { kind: ObjectKind; object?: string })[];
   /** Every foreign key: what a join is written from */
   references: DiagramReference[];
 }
@@ -1126,7 +1138,8 @@ export const api = {
     invoke<ServerInfo>("connect", { id, password, remember }),
   disconnect: (id: string) => invoke<void>("disconnect", { id }),
   explorerTree: (id: string) => invoke<TreeKind[]>("explorer_tree", { id }),
-  objectList: (id: string, kind: ObjectKind) => invoke<DbObject[]>("object_list", { id, kind }),
+  /** `schema`: on PostgreSQL, the schema whose objects to list */
+  objectList: (id: string, kind: ObjectKind, schema?: string) => invoke<DbObject[]>("object_list", { id, kind, schema: schema ?? null }),
   scriptRead: (path: string) => invoke<ScriptFile>("script_read", { path }),
   /** Answers the format written: UTF-8 where the one asked for lacks a character */
   scriptWrite: (path: string, text: string, format: FileFormat) => invoke<FileFormat>("script_write", { path, text, format }),
@@ -1139,7 +1152,8 @@ export const api = {
   sessionLoad: () => invoke<Session>("session_load"),
   sessionSave: (session: Session) => invoke<null>("session_save", { session }),
   completionCatalog: (id: string) => invoke<CompletionCatalog>("completion_catalog", { id }),
-  objectTabs: (kind: ObjectKind) => invoke<TabInfo[]>("object_tabs", { kind }),
+  /** `dialect`: the engine of the registration the object is in */
+  objectTabs: (kind: ObjectKind, dialect: Registration["engine"]) => invoke<TabInfo[]>("object_tabs", { kind, dialect }),
   objectTab: (id: string, kind: ObjectKind, name: string, tab: string) =>
     invoke<TabContent>("object_tab", { id, kind, name, tab }),
   /** The script that makes an editable tab's new text the object's */
