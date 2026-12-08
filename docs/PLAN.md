@@ -747,11 +747,32 @@ is defined in the Firebird crates.
   CodeMirror's PostgreSQL dialect, and completion knows schemas and the
   `search_path`. The formatter and *Execute as Script* stay Firebird's in
   M13: on PostgreSQL they are disabled, and *Execute All* runs a script.
-- **The agent:** its tools go through the same dispatch. `run_query` runs in
-  a read-only transaction. `count_affected_rows` also handles
-  `UPDATE … FROM` and `DELETE … USING`. `get_activity` reads
-  `pg_stat_activity` and `pg_locks`; `get_trace_summary` reports that there
-  is no trace on PostgreSQL. The rule stays: metadata, never data.
+- **The agent:** its tools go through the same dispatch, and each refuses a
+  kind its database's engine does not have. `list_databases` gives each
+  database's engine. On PostgreSQL:
+  - Objects are named as the explorer names them. The agent may also write
+    a name without quotes, without its schema, or a routine without its
+    arguments, as long as one object answers to it; if more than one does,
+    the agent is told which and asked to say. Triggers and indexes are not
+    listed apart: their table's DDL holds them.
+  - `run_query` takes one statement the editor reads as a query, in a
+    read-only transaction: a `WITH` whose parts write passes the check and
+    is refused by the server.
+  - `count_affected_rows` also handles `UPDATE … FROM` and
+    `DELETE … USING`. It counts the table's distinct rows (`tableoid`,
+    `ctid`) in the join, since an update changes a row once however many
+    rows it joins.
+  - `get_activity` reads `pg_stat_database`, `pg_stat_activity` and
+    `pg_locks`. It gives each connection's state, its transaction's and
+    statement's age, what it waits for and who blocks it, and the locks by
+    mode. It never says who is connected (user, address, application).
+  - `get_trace_summary` says there is no trace on PostgreSQL.
+  - `open_in_editor` refuses the Script Executive, which runs Firebird's
+    scripts only.
+  - Statement texts lose their values through `pg-sql`'s lexer, which knows
+    `$$` and `E''` strings.
+
+  The rule stays: metadata, never data.
 - **Versions:** the releases the PostgreSQL project still supports when
   M13 starts (15 and later at the time of writing).
 

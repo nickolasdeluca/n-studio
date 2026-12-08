@@ -5,6 +5,7 @@
 use db_types::ObjectKind;
 use pg_core::{Connection, Error, Result};
 
+use crate::tree::{own, USER_SCHEMA};
 use crate::{one, rows, split_name};
 
 /// The SQL that names an object's row in its catalog, and the parameters it
@@ -67,6 +68,23 @@ const USER_TYPE: &str = "case when t.typtype = 'd' then 'domain' \
 
 /// A relation's columns, in order
 pub fn columns(conn: &Connection, relation: &str) -> Result<Vec<Column>> {
+    Ok(column_rows(conn, "a.attrelid = $1::regclass", "a.attnum", relation)?.into_iter().map(|(_, c)| c).collect())
+}
+
+/// The columns of tables, views and materialized views whose own name, or
+/// their relation's, contains `text` in any case, with the relation each
+/// is in. The user's relations only.
+pub fn find_columns(conn: &Connection, text: &str) -> Result<Vec<(String, Column)>> {
+    let filter = format!(
+        "c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relispartition and {USER_SCHEMA} and {} \
+         and (strpos(lower(c.relname), lower($1)) > 0 or strpos(lower(a.attname), lower($1)) > 0)",
+        own("pg_class", "c.oid")
+    );
+    column_rows(conn, &filter, "n.nspname, c.relname, a.attnum", text)
+}
+
+/// Columns, each with its relation's name, where `filter` picks them
+fn column_rows(conn: &Connection, filter: &str, order: &str, param: &str) -> Result<Vec<(String, Column)>> {
     let sql = format!(
         "select a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, pg_get_expr(d.adbin, d.adrelid), \
                 a.attidentity, a.attgenerated, \
@@ -78,22 +96,25 @@ pub fn columns(conn: &Connection, relation: &str) -> Result<Vec<Column>> {
                 exists (select 1 from pg_constraint k where k.conrelid = a.attrelid and k.contype = 'p' \
                         and a.attnum = any (k.conkey)), \
                 exists (select 1 from pg_constraint k where k.conrelid = a.attrelid and k.contype = 'f' \
-                        and a.attnum = any (k.conkey)) \
+                        and a.attnum = any (k.conkey)), \
+                quote_ident(n.nspname) || '.' || quote_ident(c.relname) \
          from pg_attribute a \
+         join pg_class c on c.oid = a.attrelid \
+         join pg_namespace n on n.oid = c.relnamespace \
          join pg_type t on t.oid = a.atttypid \
          join pg_namespace tn on tn.oid = t.typnamespace \
          left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum \
-         where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped \
-         order by a.attnum"
+         where {filter} and a.attnum > 0 and not a.attisdropped \
+         order by {order}"
     );
-    Ok(rows(conn, &sql, &[relation])?
+    Ok(rows(conn, &sql, &[param])?
         .into_iter()
         .map(|r| {
             let at = |i: usize| r.get(i).cloned().flatten();
             let yes = |i: usize| at(i).as_deref() == Some("true");
             let generated = at(5).filter(|g| g == "s");
             let expression = at(3);
-            Column {
+            let column = Column {
                 name: at(0).unwrap_or_default(),
                 type_name: at(1).unwrap_or_default(),
                 not_null: yes(2),
@@ -111,7 +132,8 @@ pub fn columns(conn: &Connection, relation: &str) -> Result<Vec<Column>> {
                     .map(|(kind, name)| (if kind == "domain" { ObjectKind::Domain } else { ObjectKind::Type }, name)),
                 primary: yes(10),
                 foreign: yes(11),
-            }
+            };
+            (at(12).unwrap_or_default(), column)
         })
         .collect())
 }
@@ -447,6 +469,23 @@ mod tests {
         assert_eq!(named("discount").type_name, "numeric(5,2)");
         let customer = super::columns(&conn, "sales.customer").unwrap();
         assert_eq!(customer[0].identity, Some("ALWAYS"));
+    }
+
+    #[test]
+    fn columns_are_found_by_their_name_or_their_relations() {
+        let Some(conn) = fixture() else { return };
+        let found = find_columns(&conn, "TOTAL").unwrap();
+        let named: Vec<_> = found.iter().map(|(r, c)| format!("{r}.{}", c.name)).collect();
+        assert!(named.contains(&"sales.\"order\".total_net".to_string()), "{named:?}");
+        assert!(
+            named.contains(&"sales.totals_by_customer.customer_id".to_string()),
+            "by the relation's name: {named:?}"
+        );
+        let odd = find_columns(&conn, "odd table").unwrap();
+        assert!(odd.iter().all(|(r, _)| r == "\"Mixed Case\".\"Odd Table\""), "{odd:?}");
+        assert!(!odd.is_empty());
+        // Nothing an extension owns, nor the catalog's
+        assert!(find_columns(&conn, "relname").unwrap().is_empty());
     }
 
     #[test]

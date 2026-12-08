@@ -4,18 +4,20 @@
 
 use db_types::ObjectKind;
 use pg_core::{Connection, Result};
+use serde::Serialize;
 
 use crate::rows;
 use crate::table::{refs, target};
 
 /// An object on the other side of a dependency, to open
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Dependency {
     pub kind: ObjectKind,
     pub name: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Dependencies {
     pub uses: Vec<Dependency>,
     pub used_by: Vec<Dependency>,

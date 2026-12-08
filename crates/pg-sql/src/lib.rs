@@ -189,6 +189,29 @@ fn slice(before: &[Token], param: &Token) -> bool {
     })
 }
 
+/// A statement's text without its values, for showing what a server runs
+/// without the data in it: every string and number is a `?`, and comments
+/// and runs of spaces are one space.
+pub fn normalize(sql: &str) -> String {
+    let mut out = String::with_capacity(sql.len());
+    let mut space = false;
+    for token in tokenize(sql) {
+        if token.kind.is_trivia() {
+            space = !out.is_empty();
+            continue;
+        }
+        if space {
+            out.push(' ');
+        }
+        space = false;
+        match token.kind {
+            TokenKind::String | TokenKind::Number => out.push('?'),
+            _ => out.push_str(&sql[token.range]),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +281,15 @@ mod tests {
         none("prepare q as select $1");
         assert_eq!(parameters("select :a").names, [Some("a".to_string())]);
         assert_eq!(parameters("select x from t where y in (:a, :b)").names.len(), 2);
+    }
+
+    #[test]
+    fn a_normalized_statement_keeps_no_value() {
+        assert_eq!(
+            normalize(
+                "select * from t -- why\n where a = 'x''y' and b = E'\\'' and c = $q$z;$q$ and d = 12.5 and e = $1"
+            ),
+            "select * from t where a = ? and b = ? and c = ? and d = ? and e = $1"
+        );
     }
 }

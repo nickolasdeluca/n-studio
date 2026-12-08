@@ -4,19 +4,19 @@
 //! values it quotes taken out. Rows reach the agent only as the user
 //! shares them.
 
-use std::sync::Arc;
 use std::time::Duration;
 
+use db_types::{ExecuteOptions, ObjectKind, StatementType, TxEnd, TxOptions};
 use fb_core::Connection;
-use fb_meta::ObjectKind;
 use fb_sql::{Operation, StatementKind};
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager};
 
 use super::{Agents, Request};
 use crate::commands::AppState;
+use crate::editor::Dialect;
 use crate::engine::Session;
-use crate::registry::Registration;
+use crate::registry::{Engine, Registration};
 
 /// The tools that only read metadata, the server's activity or what was
 /// shared: the agent runs them without asking the user each time
@@ -64,7 +64,8 @@ pub fn exists(name: &str) -> bool {
     ALL.contains(&name)
 }
 
-const KINDS: [&str; 12] = [
+/// Firebird's kinds, then those only PostgreSQL has
+const KINDS: [&str; 17] = [
     "domain",
     "table",
     "view",
@@ -77,6 +78,11 @@ const KINDS: [&str; 12] = [
     "udf",
     "role",
     "index",
+    "materialized_view",
+    "sequence",
+    "type",
+    "schema",
+    "extension",
 ];
 
 pub fn definitions() -> Vec<Value> {
@@ -84,11 +90,15 @@ pub fn definitions() -> Vec<Value> {
         "type": "string",
         "description": "The database: its id or its name, as list_databases gives them. It must be connected (connect_database). May be left out when only one is.",
     });
-    let kind = json!({ "type": "string", "enum": KINDS, "description": "The kind of object" });
+    let kind = json!({
+        "type": "string",
+        "enum": KINDS,
+        "description": "The kind of object. Firebird has domain, table, view, procedure, function, package, trigger, generator, exception, udf, role and index; PostgreSQL has table, view, materialized_view, function, procedure, sequence, type, domain, trigger, index, schema, extension and role.",
+    });
     vec![
         json!({
             "name": "list_databases",
-            "description": "The databases registered in N Studio, connected or not, with the explorer folder each is in; a connected one also with its server version, SQL dialect and default character set. The other tools work on connected ones: connect_database connects one.",
+            "description": "The databases registered in N Studio, connected or not, with their engine (Firebird or PostgreSQL) and the explorer folder each is in; a connected one also with its server version, and on Firebird its SQL dialect and default character set, on PostgreSQL its encoding. The other tools work on connected ones: connect_database connects one.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
         }),
         json!({
@@ -113,13 +123,14 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": "list_objects",
-            "description": "The names of a database's objects of one kind (user objects, not system ones), with the table a trigger or index belongs to and the start of each description.",
+            "description": "The names of a database's objects of one kind (user objects, not system ones), with the table a trigger or index belongs to and the start of each description. On PostgreSQL a name is written as SQL takes it, with its schema (sales.\"order\"), a routine with its argument types since routines overload; its triggers and indexes are not listed apart, they come with their table's DDL.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "database": database,
                     "kind": kind,
                     "filter": { "type": "string", "description": "Only names containing this, in any case" },
+                    "schema": { "type": "string", "description": "PostgreSQL: only this schema's objects" },
                 },
                 "required": ["kind"],
                 "additionalProperties": false,
@@ -127,7 +138,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": "get_object_ddl",
-            "description": "The DDL that creates an object again, as N Studio extracts it: a table with its columns, keys, checks, indices, triggers, comments and grants; a procedure, function, trigger or view with its source. No data.",
+            "description": "The DDL that creates an object again, as N Studio extracts it: a table with its columns, keys, checks, indices, triggers, comments and grants; a procedure, function, trigger or view with its source. No data. On PostgreSQL, a trigger is named schema.table.trigger and an index schema.index.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "database": database, "kind": kind, "name": { "type": "string" } },
@@ -160,7 +171,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": "get_activity",
-            "description": "What a connected database is doing now, from its MON$ tables: the transaction counters (oldest, oldest active, oldest snapshot, next) and the gaps between them, header settings, attachments counted and the busiest by I/O, the oldest active transactions, the statements running (literals replaced by ?) and memory. Who is attached (user, machine, program) is left out. Only SYSDBA or the database's owner sees every attachment.",
+            "description": "What a connected database is doing now. On Firebird, from its MON$ tables: the transaction counters (oldest, oldest active, oldest snapshot, next) and the gaps between them, header settings, attachments counted and the busiest by I/O, the oldest active transactions, the statements running (literals replaced by ?) and memory; only SYSDBA or the database's owner sees every attachment. On PostgreSQL, from pg_stat_database, pg_stat_activity and pg_locks: the database's counters and transaction ID age, each connection's state, how long its transaction and statement have run, what it waits for and who blocks it, its statement (literals replaced by ?), and the locks by mode; a role without pg_read_all_stats sees other roles' statements as <insufficient privilege>. Who is connected (user, machine, program) is left out.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "database": database },
@@ -169,7 +180,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": "get_trace_summary",
-            "description": "What the newest Activity Monitor trace session of a database adds up to (one the user is recording, or opened from a log): events, errors, average and worst times over the seconds kept, and the statements that cost the most (literals replaced by ?), with runs, times, fetches, reads, records read without an index, plan and memory. The user starts and stops a session in the Activity Monitor; it is not started from here.",
+            "description": "Firebird only: what the newest Activity Monitor trace session of a database adds up to (one the user is recording, or opened from a log): events, errors, average and worst times over the seconds kept, and the statements that cost the most (literals replaced by ?), with runs, times, fetches, reads, records read without an index, plan and memory. The user starts and stops a session in the Activity Monitor; it is not started from here.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -186,7 +197,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": "run_query",
-            "description": "Runs one SELECT (or WITH … SELECT) in a new page of an N Studio editor, in a read-only transaction. The user sees the rows; you do not. You are told whether it ran, the columns and their types, how many rows were fetched, the times and the plan, or the error (with the values it quoted removed). Anything else than one SELECT is refused: use open_in_editor for it.",
+            "description": "Runs one SELECT (or WITH … SELECT; on PostgreSQL also VALUES, TABLE, SHOW or EXPLAIN) in a new page of an N Studio editor, in a read-only transaction. The user sees the rows; you do not. You are told whether it ran, the columns and their types, how many rows were fetched, the times and the plan, or the error (with the values it quoted removed). Anything else than one SELECT is refused: use open_in_editor for it.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "database": database, "sql": { "type": "string" } },
@@ -196,7 +207,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": "open_in_editor",
-            "description": "Opens SQL in a new N Studio editor for the user to read, change and run: DDL, a migration script, DML. It is not run. This is how a database is changed. A script of many statements, one that creates or alters procedures, triggers or functions with SET TERM, or one with its own COMMITs, goes to a Script Executive (in: script_executive), which runs a script statement by statement as isql does; a statement or a few go to an SQL editor (in: editor, the default).",
+            "description": "Opens SQL in a new N Studio editor for the user to read, change and run: DDL, a migration script, DML. It is not run. This is how a database is changed. On Firebird, a script of many statements, one that creates or alters procedures, triggers or functions with SET TERM, or one with its own COMMITs, goes to a Script Executive (in: script_executive), which runs a script statement by statement as isql does; a statement or a few go to an SQL editor (in: editor, the default). On PostgreSQL everything opens in an SQL editor, which runs a script statement by statement with Execute All.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -211,7 +222,7 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": "count_affected_rows",
-            "description": "How many rows an UPDATE or DELETE would change, without running it: N Studio counts the rows its WHERE (with its PLAN, ORDER BY and ROWS) picks, in a read-only transaction, and gives the number only. Use it to check a change before opening it for the user. Triggers and cascades are not followed; the count is of the statement's own table.",
+            "description": "How many rows an UPDATE or DELETE would change, without running it: N Studio counts the rows its WHERE picks (on Firebird with its PLAN, ORDER BY and ROWS; on PostgreSQL joined with its UPDATE … FROM or DELETE … USING, each row of the table once), in a read-only transaction, and gives the number only. Use it to check a change before opening it for the user. Triggers and cascades are not followed; the count is of the statement's own table.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -280,30 +291,128 @@ fn registration(state: &AppState, args: &Value) -> Result<(Registration, Option<
 }
 
 /// The connected database the arguments name, or the only one connected
-fn database(state: &AppState, args: &Value) -> Result<(Registration, Arc<Connection>), String> {
+fn database(state: &AppState, args: &Value) -> Result<(Registration, Session), String> {
     match text(args, "database") {
         Some(wanted) => match find(&state.registered(), wanted) {
-            Some((r, Some(session))) => Ok((r.clone(), firebird(session)?)),
+            Some((r, Some(session))) => Ok((r.clone(), session.clone())),
             Some((r, None)) => Err(format!("{} is not connected; connect_database connects it.", r.name)),
             None => Err(format!("No database is registered as {wanted}; list_databases says which are.")),
         },
         None => match state.connected().as_slice() {
-            [(r, session)] => Ok((r.clone(), firebird(session)?)),
+            [(r, session)] => Ok((r.clone(), session.clone())),
             [] => Err("No database is connected in N Studio: connect_database connects one.".into()),
             _ => Err("More than one database is connected: say which with `database`.".into()),
         },
     }
 }
 
-/// The Firebird connection of a session; every tool reads Firebird so far
-fn firebird(session: &Session) -> Result<Arc<Connection>, String> {
-    session.firebird().cloned().map_err(|e| e.to_string())
+/// Whose SQL a session takes
+fn dialect(session: &Session) -> Dialect {
+    match session {
+        Session::Firebird { .. } => Dialect::Firebird,
+        Session::Postgres { .. } => Dialect::Postgres,
+    }
 }
 
-fn kind(args: &Value) -> Result<ObjectKind, String> {
-    let kind = required(args, "kind")?;
-    serde_json::from_value(Value::String(kind.to_ascii_lowercase()))
-        .map_err(|_| format!("`kind` is one of {}.", KINDS.join(", ")))
+/// The kind the arguments name, if the session's engine has it
+fn kind(args: &Value, session: &Session) -> Result<ObjectKind, String> {
+    let given = required(args, "kind")?;
+    let kind: ObjectKind = serde_json::from_value(Value::String(given.to_ascii_lowercase()))
+        .map_err(|_| format!("`kind` is one of {}.", KINDS.join(", ")))?;
+    let (engine, has) = match session {
+        Session::Firebird { .. } => ("Firebird", ObjectKind::FIREBIRD.contains(&kind)),
+        Session::Postgres { .. } => ("PostgreSQL", PG_KINDS.contains(&kind)),
+    };
+    if has {
+        Ok(kind)
+    } else {
+        Err(format!("{engine} has no {given}: the database is a {engine} one."))
+    }
+}
+
+/// The kinds a PostgreSQL database names: a schema's, what is beside the
+/// schemas, the schemas, and what sits under a table
+const PG_KINDS: [ObjectKind; 13] = [
+    ObjectKind::Table,
+    ObjectKind::View,
+    ObjectKind::MaterializedView,
+    ObjectKind::Function,
+    ObjectKind::Procedure,
+    ObjectKind::Sequence,
+    ObjectKind::Type,
+    ObjectKind::Domain,
+    ObjectKind::Extension,
+    ObjectKind::Role,
+    ObjectKind::Schema,
+    ObjectKind::Trigger,
+    ObjectKind::Index,
+];
+
+/// A PostgreSQL database's objects of a kind, in every schema or in one
+fn pg_objects(
+    conn: &pg_core::Connection,
+    kind: ObjectKind,
+    schema: Option<&str>,
+) -> Result<Vec<db_types::DbObject>, String> {
+    let failed = |e: pg_core::Error| e.to_string();
+    if ObjectKind::POSTGRES.contains(&kind) {
+        let schemas = match schema {
+            Some(s) => vec![pg_meta::split_name(s).join(".")],
+            None => pg_meta::schemas(conn).map_err(failed)?,
+        };
+        let mut all = Vec::new();
+        for schema in schemas {
+            all.extend(pg_meta::objects(conn, kind, Some(&schema)).map_err(failed)?);
+        }
+        return Ok(all);
+    }
+    match kind {
+        ObjectKind::Trigger | ObjectKind::Index => Err(format!(
+            "PostgreSQL's {}s are not listed apart: get_object_ddl of their table gives them.",
+            kind.singular().to_lowercase()
+        )),
+        _ => pg_meta::objects(conn, kind, None).map_err(failed),
+    }
+}
+
+/// A name in a form to compare: no quotes, no spaces, lower case
+fn loose(name: &str) -> String {
+    name.chars().filter(|c| *c != '"' && !c.is_whitespace()).flat_map(char::to_lowercase).collect()
+}
+
+/// The name PostgreSQL's catalog knows an object by (`sales."order"`,
+/// `sales.order_total(bigint)`), from what the agent wrote: that name, or
+/// one written without quotes, without its schema, or a routine without its
+/// arguments, as long as one object answers to it. A trigger or an index
+/// is taken as written: the server reads it.
+fn pg_name(conn: &pg_core::Connection, kind: ObjectKind, name: &str) -> Result<String, String> {
+    if matches!(kind, ObjectKind::Trigger | ObjectKind::Index) {
+        return Ok(name.to_string());
+    }
+    let objects = pg_objects(conn, kind, None)?;
+    if let Some(o) = objects.iter().find(|o| o.name == name) {
+        return Ok(o.name.clone());
+    }
+    let wanted = loose(name);
+    let without_args = |n: String| n.split('(').next().unwrap_or_default().to_string();
+    // Each way of writing it, the strictest first: the whole name, the
+    // name without its schema, and either without a routine's arguments
+    let written: [fn(&db_types::DbObject) -> String; 2] =
+        [|o| loose(&o.name), |o| o.label.as_deref().map(loose).unwrap_or_else(|| loose(&o.name))];
+    let tries = written.iter().map(|w| (w, false)).chain(written.iter().map(|w| (w, true)));
+    for (write, bare) in tries {
+        let found: Vec<_> =
+            objects.iter().filter(|o| if bare { without_args(write(o)) } else { write(o) } == wanted).collect();
+        match found.as_slice() {
+            [] => continue,
+            [one] => return Ok(one.name.clone()),
+            many => {
+                let names: Vec<_> = many.iter().map(|o| o.name.as_str()).collect();
+                return Err(format!("{name} could be {}: say which.", names.join(", ")));
+            }
+        }
+    }
+    Err(format!("There is no {} {name}.", kind.singular().to_lowercase()))
 }
 
 /// The name as the catalog has it: as given, else the one that differs
@@ -328,6 +437,13 @@ fn described(r: &Registration, session: Option<&Session>) -> Value {
         entry.insert("folder".into(), json!(r.folder.join(" / ")));
     }
     entry.insert("connected".into(), json!(session.is_some()));
+    entry.insert(
+        "engine".into(),
+        json!(match r.engine {
+            Engine::Firebird(_) => "firebird",
+            Engine::Postgres(_) => "postgres",
+        }),
+    );
     match session {
         Some(Session::Firebird { conn, .. }) => {
             let info = conn.info();
@@ -393,10 +509,13 @@ fn disconnect_database(app: &AppHandle, state: &AppState, args: &Value) -> Resul
 }
 
 fn list_objects(state: &AppState, args: &Value) -> Result<Value, String> {
-    let (_, conn) = database(state, args)?;
-    let kind = kind(args)?;
+    let (_, session) = database(state, args)?;
+    let kind = kind(args, &session)?;
     let filter = text(args, "filter").map(str::to_lowercase);
-    let objects = fb_meta::objects(&conn, kind).map_err(|e| e.to_string())?;
+    let objects = match &session {
+        Session::Firebird { conn, .. } => fb_meta::objects(conn, kind).map_err(|e| e.to_string())?,
+        Session::Postgres { conn, .. } => pg_objects(conn, kind, text(args, "schema"))?,
+    };
     let matching: Vec<_> =
         objects.iter().filter(|o| filter.as_ref().is_none_or(|f| o.name.to_lowercase().contains(f))).collect();
     let listed: Vec<Value> = matching
@@ -418,32 +537,52 @@ fn list_objects(state: &AppState, args: &Value) -> Result<Value, String> {
 }
 
 fn object_ddl(state: &AppState, args: &Value) -> Result<String, String> {
-    let (_, conn) = database(state, args)?;
-    let kind = kind(args)?;
-    let name = object_name(&conn, kind, required(args, "name")?)?;
+    let (_, session) = database(state, args)?;
+    let kind = kind(args, &session)?;
+    let conn = match &session {
+        Session::Firebird { conn, .. } => conn,
+        Session::Postgres { conn, .. } => {
+            // A sequence's DDL says where it starts, never where it is
+            let name = pg_name(conn, kind, required(args, "name")?)?;
+            return pg_meta::ddl::script(conn, kind, &name).map_err(|e| e.to_string());
+        }
+    };
+    let name = object_name(conn, kind, required(args, "name")?)?;
     if kind == ObjectKind::Generator {
         // Its value is the last number it gave: data, not its shape
-        let mut generator = fb_meta::generator(&conn, &name).map_err(|e| e.to_string())?;
+        let mut generator = fb_meta::generator(conn, &name).map_err(|e| e.to_string())?;
         generator.value = None;
         let ctx = fb_meta::ddl::Context::of(conn.info());
         return Ok(fb_meta::ddl::script(&fb_meta::ddl::generator(&generator, &ctx)));
     }
-    fb_meta::extract::script(&conn, kind, &name).map_err(|e| e.to_string())
+    fb_meta::extract::script(conn, kind, &name).map_err(|e| e.to_string())
 }
 
 fn dependencies(state: &AppState, args: &Value) -> Result<Value, String> {
-    let (_, conn) = database(state, args)?;
-    let kind = kind(args)?;
-    let name = object_name(&conn, kind, required(args, "name")?)?;
-    let deps = fb_meta::dependencies(&conn, kind, &name).map_err(|e| e.to_string())?;
-    serde_json::to_value(deps).map_err(|e| e.to_string())
+    let (_, session) = database(state, args)?;
+    let kind = kind(args, &session)?;
+    let found = match &session {
+        Session::Firebird { conn, .. } => {
+            let name = object_name(conn, kind, required(args, "name")?)?;
+            serde_json::to_value(fb_meta::dependencies(conn, kind, &name).map_err(|e| e.to_string())?)
+        }
+        Session::Postgres { conn, .. } => {
+            let name = pg_name(conn, kind, required(args, "name")?)?;
+            serde_json::to_value(pg_meta::deps::dependencies(conn, kind, &name).map_err(|e| e.to_string())?)
+        }
+    };
+    found.map_err(|e| e.to_string())
 }
 
 fn find_columns(state: &AppState, args: &Value) -> Result<Value, String> {
-    let (_, conn) = database(state, args)?;
+    let (_, session) = database(state, args)?;
+    let conn = match &session {
+        Session::Firebird { conn, .. } => conn,
+        Session::Postgres { conn, .. } => return pg_find_columns(conn, required(args, "pattern")?),
+    };
     let pattern = required(args, "pattern")?.to_lowercase();
     let info = conn.info();
-    let columns = fb_meta::columns(&conn, None).map_err(|e| e.to_string())?;
+    let columns = fb_meta::columns(conn, None).map_err(|e| e.to_string())?;
     let matching: Vec<_> = columns
         .iter()
         .filter(|(table, c)| table.to_lowercase().contains(&pattern) || c.name.to_lowercase().contains(&pattern))
@@ -478,9 +617,46 @@ fn find_columns(state: &AppState, args: &Value) -> Result<Value, String> {
     Ok(json!({ "total": matching.len(), "listed": listed.len(), "columns": listed }))
 }
 
+fn pg_find_columns(conn: &pg_core::Connection, pattern: &str) -> Result<Value, String> {
+    let found = pg_meta::table::find_columns(conn, pattern).map_err(|e| e.to_string())?;
+    let listed: Vec<Value> = found
+        .iter()
+        .take(MAX_COLUMNS)
+        .map(|(table, c)| {
+            let mut entry = Map::new();
+            entry.insert("table".into(), json!(table));
+            entry.insert("column".into(), json!(c.name));
+            entry.insert("type".into(), json!(c.type_name));
+            entry.insert("notNull".into(), json!(c.not_null));
+            if let Some((kind, name)) = &c.user_type {
+                entry.insert(if *kind == ObjectKind::Domain { "domain" } else { "userType" }.into(), json!(name));
+            }
+            if let Some(default) = &c.default {
+                entry.insert("default".into(), json!(default));
+            }
+            if let Some(generated) = &c.generated {
+                entry.insert("generatedAs".into(), json!(generated));
+            }
+            if let Some(identity) = c.identity {
+                entry.insert("identity".into(), json!(identity));
+            }
+            if c.primary {
+                entry.insert("primaryKey".into(), json!(true));
+            }
+            if let Some(description) = &c.description {
+                entry.insert("description".into(), json!(description));
+            }
+            Value::Object(entry)
+        })
+        .collect();
+    Ok(json!({ "total": found.len(), "listed": listed.len(), "columns": listed }))
+}
+
 /// The one select `sql` is, without its terminator; anything else is refused
-pub(super) fn one_select(sql: &str) -> Result<String, String> {
-    const ONLY: &str = "run_query runs one SELECT and nothing else; use open_in_editor for the rest.";
+pub(super) fn one_select(sql: &str, dialect: Dialect) -> Result<String, String> {
+    if dialect == Dialect::Postgres {
+        return pg_one_select(sql);
+    }
     let statements = fb_sql::split(sql);
     if statements.iter().any(|s| s.kind != StatementKind::Sql) {
         return Err(ONLY.into());
@@ -493,6 +669,28 @@ pub(super) fn one_select(sql: &str) -> Result<String, String> {
     }
     let text = &sql[statement.range.clone()];
     if fb_sql::classify(text).operation != Operation::Select {
+        return Err(ONLY.into());
+    }
+    Ok(text.to_string())
+}
+
+const ONLY: &str = "run_query runs one SELECT and nothing else; use open_in_editor for the rest.";
+
+/// PostgreSQL's: a query, as the editor reads one. A WITH whose parts write
+/// passes here and is refused by the read-only transaction.
+fn pg_one_select(sql: &str) -> Result<String, String> {
+    let statements = pg_sql::split(sql);
+    let [statement] = statements.as_slice() else {
+        return Err(ONLY.into());
+    };
+    if statement.kind != pg_sql::StatementKind::Sql {
+        return Err(ONLY.into());
+    }
+    if statement.unterminated_literal {
+        return Err("The query ends inside a string, a quoted name or a comment.".into());
+    }
+    let text = &sql[statement.range.clone()];
+    if pg_sql::kind(text) != StatementType::Select {
         return Err(ONLY.into());
     }
     Ok(text.to_string())
@@ -592,8 +790,8 @@ pub(super) fn query_report(reply: &Value) -> Value {
 }
 
 fn run_query(app: &AppHandle, state: &AppState, args: &Value) -> Result<Value, String> {
-    let (registration, _) = database(state, args)?;
-    let sql = one_select(required(args, "sql")?)?;
+    let (registration, session) = database(state, args)?;
+    let sql = one_select(required(args, "sql")?, dialect(&session))?;
     let agents = app.state::<Agents>();
     let reply =
         agents.ask(app, |request| Request::Run { request, registration: registration.id.clone(), sql }, RUN_WAIT)?;
@@ -688,32 +886,158 @@ pub(super) fn count_query(sql: &str) -> Result<String, String> {
 }
 
 fn count_affected(state: &AppState, args: &Value) -> Result<Value, String> {
-    let (_, conn) = database(state, args)?;
-    let sql = count_query(required(args, "sql")?)?;
-    let rows = count_on(&conn, &sql)?;
+    let (_, session) = database(state, args)?;
+    let sql = match dialect(&session) {
+        Dialect::Firebird => count_query(required(args, "sql")?)?,
+        Dialect::Postgres => pg_count_query(required(args, "sql")?)?,
+    };
+    let rows = count_on(&session, &sql)?;
     Ok(json!({ "rows": rows, "counted": sql }))
 }
 
 /// Runs a count in a read-only transaction of its own, rolled back
-fn count_on(conn: &Connection, sql: &str) -> Result<i64, String> {
-    let failed = |e: fb_core::Error| redact(&e.to_string());
-    let tx = conn.begin(fb_core::TxOptions { read_only: true, ..Default::default() }).map_err(failed)?;
+fn count_on(session: &Session, sql: &str) -> Result<i64, String> {
+    let failed = |e: crate::error::AppError| redact(&e.to_string());
+    let tx = session.begin(TxOptions { read_only: true, ..Default::default() }).map_err(failed)?;
     let counted = (|| {
-        let executed = conn.execute(tx, sql, vec![], fb_core::ExecuteOptions { plan: false, performance: false })?;
+        let executed = session.execute(tx, sql, vec![], ExecuteOptions { plan: false, performance: false })?;
         let Some(cursor) = executed.cursor else { return Ok(None) };
-        let fetched = conn.fetch(cursor, 1)?;
+        let fetched = session.fetch(cursor, 1)?;
         if !fetched.eof {
-            conn.close_cursor(cursor)?;
+            session.close_cursor(cursor)?;
         }
-        Ok(fetched.rows.first().and_then(|row| row.first()).and_then(fb_core::Value::as_i64))
+        Ok(fetched.rows.first().and_then(|row| row.first()).and_then(db_types::Value::as_i64))
     })();
     // Nothing was written; the transaction only read
-    let _ = conn.end(tx, fb_core::TxEnd::Rollback);
+    let _ = session.end(tx, TxEnd::Rollback);
     counted.map_err(failed)?.ok_or_else(|| "The count gave no number.".to_string())
 }
 
+/// PostgreSQL's count of what an UPDATE or DELETE would change: the rows
+/// of its table its WHERE picks, joined with what its UPDATE … FROM or
+/// DELETE … USING lists, each row of the table counted once however many
+/// rows it joins. A WITH in front goes in front of the count. RETURNING
+/// says nothing of which rows.
+pub(super) fn pg_count_query(sql: &str) -> Result<String, String> {
+    use pg_sql::lexer::{tokenize, TokenKind};
+    const ONLY: &str = "count_affected_rows counts for one UPDATE or DELETE.";
+    let statements = pg_sql::split(sql);
+    let [statement] = statements.as_slice() else {
+        return Err(ONLY.into());
+    };
+    if statement.kind != pg_sql::StatementKind::Sql {
+        return Err(ONLY.into());
+    }
+    if statement.unterminated_literal {
+        return Err("The statement ends inside a string, a quoted name or a comment.".into());
+    }
+    let text = sql[statement.range.clone()].trim().trim_end_matches(';').trim_end();
+    let tokens: Vec<_> = tokenize(text).into_iter().filter(|t| !t.kind.is_trivia()).collect();
+    if tokens.iter().any(|t| t.kind == TokenKind::Param) {
+        return Err("The statement has parameters: give it the values to count with.".into());
+    }
+    let word = |i: usize| {
+        tokens.get(i).filter(|t| t.kind == TokenKind::Word).map(|t| text[t.range.clone()].to_ascii_uppercase())
+    };
+    let mut depths = Vec::with_capacity(tokens.len());
+    let mut depth = 0i32;
+    for t in &tokens {
+        let punct = (t.kind == TokenKind::Punct).then(|| &text[t.range.clone()]);
+        if punct == Some(")") {
+            depth -= 1;
+        }
+        depths.push(depth);
+        if punct == Some("(") {
+            depth += 1;
+        }
+    }
+    let top = |i: usize, words: &[&str]| depths[i] == 0 && word(i).is_some_and(|w| words.contains(&w.as_str()));
+    let find = |from: usize, words: &[&str]| (from..tokens.len()).find(|&i| top(i, words));
+    let start = |i: usize| tokens[i].range.start;
+    let end_of = |i: usize| tokens[i].range.end;
+
+    // The statement itself, past a WITH in front of it
+    let verb = match word(0).as_deref() {
+        Some("UPDATE" | "DELETE") => 0,
+        Some("WITH") => find(1, &["UPDATE", "DELETE"]).ok_or(ONLY)?,
+        _ => return Err(ONLY.into()),
+    };
+    let with = text[..start(verb)].trim();
+    let returning = find(verb + 1, &["RETURNING"]).unwrap_or(tokens.len());
+    let end = if returning < tokens.len() { start(returning) } else { text.len() };
+    let where_at = find(verb + 1, &["WHERE"]).filter(|&w| w < returning);
+    if let Some(at) = where_at {
+        if word(at + 1).as_deref() == Some("CURRENT") {
+            return Err("WHERE CURRENT OF counts nothing: it is the row of a cursor.".into());
+        }
+    }
+    let condition = where_at.map(|at| text[end_of(at)..end].trim());
+    let before_where = where_at.unwrap_or(returning);
+    let until = |i: usize| if i < tokens.len() { start(i) } else { text.len() };
+
+    let (target, joined) = if word(verb).as_deref() == Some("DELETE") {
+        if word(verb + 1).as_deref() != Some("FROM") {
+            return Err(ONLY.into());
+        }
+        let using = find(verb + 2, &["USING"]).filter(|&u| u < before_where);
+        let target_end = using.unwrap_or(before_where);
+        let joined = using.map(|u| text[end_of(u)..until(before_where)].trim());
+        (text[end_of(verb + 1)..until(target_end)].trim(), joined)
+    } else {
+        let set = find(verb + 1, &["SET"]).ok_or(ONLY)?;
+        // FROM after SET, but not IS DISTINCT FROM's
+        let from = (set + 1..before_where).find(|&i| top(i, &["FROM"]) && word(i - 1).as_deref() != Some("DISTINCT"));
+        let joined = from.map(|f| text[end_of(f)..until(before_where)].trim());
+        (text[end_of(verb)..start(set)].trim(), joined)
+    };
+    if target.is_empty() || joined.is_some_and(str::is_empty) {
+        return Err(ONLY.into());
+    }
+    let filter = condition.map(|c| format!(" where {c}")).unwrap_or_default();
+    let with = if with.is_empty() { String::new() } else { format!("{with} ") };
+    Ok(match joined {
+        None => format!("{with}select count(*) from {target}{filter}"),
+        Some(joined) => {
+            // The table's rows as the statement calls them: its alias, else
+            // its name (`ONLY` and a `*` are not)
+            let reference = pg_reference(target).ok_or(ONLY)?;
+            format!(
+                "{with}select count(*) from (select distinct {reference}.tableoid, {reference}.ctid \
+                 from {target}, {joined}{filter}) as affected"
+            )
+        }
+    })
+}
+
+/// What a statement calls its target table: `t`, `sales."order"`, or the
+/// alias of `ONLY sales."order" * AS o`
+fn pg_reference(target: &str) -> Option<String> {
+    use pg_sql::lexer::{tokenize, TokenKind};
+    let tokens: Vec<_> = tokenize(target).into_iter().filter(|t| !t.kind.is_trivia()).collect();
+    let piece = |i: usize| tokens.get(i).map(|t| &target[t.range.clone()]);
+    let mut i = usize::from(piece(0).is_some_and(|w| w.eq_ignore_ascii_case("only")));
+    let name_start = tokens.get(i)?.range.start;
+    let mut name_end = tokens.get(i)?.range.end;
+    i += 1;
+    while piece(i) == Some(".") {
+        name_end = tokens.get(i + 1)?.range.end;
+        i += 2;
+    }
+    if piece(i) == Some("*") {
+        i += 1;
+    }
+    if piece(i).is_some_and(|w| w.eq_ignore_ascii_case("as")) {
+        i += 1;
+    }
+    match tokens.get(i) {
+        Some(t) if matches!(t.kind, TokenKind::Word | TokenKind::Quoted) => Some(target[t.range.clone()].to_string()),
+        Some(_) => None,
+        None => Some(target[name_start..name_end].to_string()),
+    }
+}
+
 fn open_in_editor(app: &AppHandle, state: &AppState, args: &Value) -> Result<Value, String> {
-    let (registration, _) = database(state, args)?;
+    let (registration, session) = database(state, args)?;
     let sql = required(args, "sql")?.to_string();
     let title = text(args, "title").map(str::to_owned);
     let executive = match text(args, "in") {
@@ -721,6 +1045,9 @@ fn open_in_editor(app: &AppHandle, state: &AppState, args: &Value) -> Result<Val
         Some("script_executive") => true,
         Some(other) => return Err(format!("`in` cannot be {other}: editor or script_executive.")),
     };
+    if executive && matches!(session, Session::Postgres { .. }) {
+        return Err("The Script Executive runs Firebird's scripts only; on PostgreSQL open it in an editor (in: editor), where Execute All runs it statement by statement.".into());
+    }
     let agents = app.state::<Agents>();
     let reply = agents.ask(
         app,
@@ -767,17 +1094,43 @@ const SQL_CHARS: usize = 600;
 
 /// A statement's text with its values taken out, cut short
 fn without_literals(sql: Option<&str>) -> Option<String> {
-    let sql = crate::trace::normalize(sql?);
-    Some(if sql.chars().count() > SQL_CHARS {
+    Some(cut(crate::trace::normalize(sql?)))
+}
+
+fn cut(sql: String) -> String {
+    if sql.chars().count() > SQL_CHARS {
         format!("{}…", sql.chars().take(SQL_CHARS).collect::<String>())
     } else {
         sql
-    })
+    }
 }
 
 fn activity(state: &AppState, args: &Value) -> Result<Value, String> {
-    let (_, conn) = database(state, args)?;
-    activity_of(&conn)
+    let (_, session) = database(state, args)?;
+    match &session {
+        Session::Firebird { conn, .. } => activity_of(conn),
+        Session::Postgres { conn, .. } => pg_activity_of(conn),
+    }
+}
+
+/// PostgreSQL's activity, with each statement's values taken out
+fn pg_activity_of(conn: &pg_core::Connection) -> Result<Value, String> {
+    let mut found = pg_meta::activity::activity(conn).map_err(|e| e.to_string())?;
+    found.backends.truncate(ACTIVITY_ROWS * 5);
+    for backend in &mut found.backends {
+        backend.sql = backend.sql.take().map(|sql| cut(pg_sql::normalize(&sql)));
+    }
+    let mut report = serde_json::to_value(&found).map_err(|e| e.to_string())?;
+    if let Some(map) = report.as_object_mut() {
+        let states = found.backends.iter().fold(Map::new(), |mut counted, b| {
+            let state = b.state.clone().unwrap_or_else(|| b.backend_type.clone().unwrap_or_default());
+            let n = counted.get(&state).and_then(Value::as_u64).unwrap_or(0);
+            counted.insert(state, json!(n + 1));
+            counted
+        });
+        map.insert("connectionsByState".into(), Value::Object(states));
+    }
+    Ok(report)
 }
 
 fn activity_of(conn: &Connection) -> Result<Value, String> {
@@ -911,6 +1264,12 @@ fn trace_summary(state: &AppState, args: &Value) -> Result<Value, String> {
         Some(_) => registration(state, args)?.0,
         None => database(state, args)?.0,
     };
+    if let Engine::Postgres(_) = registration.engine {
+        return Err(format!(
+            "{} is a PostgreSQL database, which has no trace session: get_activity says what it is doing now.",
+            registration.name
+        ));
+    }
     let by = match text(args, "by") {
         None | Some("time") => "ms",
         Some(by @ ("runs" | "slowest" | "fetches" | "natural" | "records" | "memory")) => by,
@@ -930,11 +1289,151 @@ fn trace_summary(state: &AppState, args: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
 
+    fn one_select_fb(sql: &str) -> Result<String, String> {
+        one_select(sql, Dialect::Firebird)
+    }
+
+    #[test]
+    fn on_postgresql_only_one_query_is_run() {
+        let pg = |sql: &str| one_select(sql, Dialect::Postgres);
+        assert_eq!(pg("select 1;").unwrap(), "select 1");
+        for ok in [
+            "with x as (select 1) select * from x",
+            "values (1)",
+            "table sales.customer",
+            "explain select 1",
+            "show search_path",
+        ] {
+            assert!(pg(ok).is_ok(), "{ok}");
+        }
+        for refused in [
+            "update t set a = 1",
+            "select 1; select 2",
+            "\\dt",
+            "create table t (a int)",
+            "do $$ begin end $$",
+            "call p()",
+        ] {
+            assert!(pg(refused).is_err(), "{refused}");
+        }
+        // A semicolon in a dollar-quoted string ends nothing
+        assert!(pg("select $x$a;b$x$").is_ok());
+        assert!(pg("select 'open").is_err());
+    }
+
+    #[test]
+    fn a_postgresql_update_or_delete_is_counted_by_its_own_clauses() {
+        let count = |sql: &str| pg_count_query(sql).unwrap();
+        assert_eq!(count("delete from t where a = 1 returning *;"), "select count(*) from t where a = 1");
+        assert_eq!(count("update only t set a = b is distinct from c where d"), "select count(*) from only t where d");
+        assert_eq!(count("delete from sales.\"order\""), "select count(*) from sales.\"order\"");
+        assert_eq!(
+            count("update sales.customer c set name = o.x from sales.\"order\" o where o.customer_id = c.id"),
+            "select count(*) from (select distinct c.tableoid, c.ctid from sales.customer c, sales.\"order\" o where o.customer_id = c.id) as affected"
+        );
+        assert_eq!(
+            count("delete from only sales.\"order\" * using sales.customer c where c.id = customer_id"),
+            "select count(*) from (select distinct sales.\"order\".tableoid, sales.\"order\".ctid from only sales.\"order\" *, sales.customer c where c.id = customer_id) as affected"
+        );
+        assert_eq!(
+            count("with gone as (select id from c where x) delete from t as u using gone where gone.id = u.id"),
+            "with gone as (select id from c where x) select count(*) from (select distinct u.tableoid, u.ctid from t as u, gone where gone.id = u.id) as affected"
+        );
+        // A subquery's FROM and WHERE are its own
+        assert_eq!(count("update t set a = (select max(b) from u where u.id = t.id)"), "select count(*) from t");
+        for refused in [
+            "select 1",
+            "insert into t values (1)",
+            "delete from t where current of c",
+            "update t set a = $1",
+            "delete from t where a = :a",
+            "delete from t; delete from u",
+            "merge into t using u on true when matched then delete",
+        ] {
+            assert!(pg_count_query(refused).is_err(), "{refused} was counted");
+        }
+    }
+
+    /// The fixture's database (`docker/seed-postgres`), when `PG_FIXTURE=1`
+    fn pg_fixture() -> Option<Session> {
+        if std::env::var("PG_FIXTURE").as_deref() != Ok("1") {
+            return None;
+        }
+        let params = pg_core::ConnectParams::from_env()?;
+        let conn = pg_core::Connection::open(&params).expect("connect");
+        Some(Session::Postgres { conn: std::sync::Arc::new(conn), params })
+    }
+
+    #[test]
+    fn a_postgresql_count_agrees_with_a_select() {
+        let Some(session) = pg_fixture() else { return };
+        let Session::Postgres { conn, .. } = &session else { unreachable!() };
+        let direct = |sql: &str| conn.query(sql, vec![]).unwrap().rows[0][0].as_i64().unwrap();
+        let counted = |sql: &str| count_on(&session, &pg_count_query(sql).unwrap()).unwrap();
+        // A customer with many orders is changed once
+        assert_eq!(
+            counted("update sales.customer c set name = name from sales.\"order\" o where o.customer_id = c.id"),
+            direct("select count(distinct customer_id) from sales.\"order\"")
+        );
+        assert_eq!(
+            counted("delete from sales.order_item i using sales.\"order\" o where o.id = i.order_id and o.status = 'open'"),
+            direct("select count(*) from sales.order_item i where exists (select 1 from sales.\"order\" o where o.id = i.order_id and o.status = 'open')")
+        );
+        assert_eq!(counted("delete from sales.\"order\""), direct("select count(*) from sales.\"order\""));
+    }
+
+    #[test]
+    fn postgresql_names_are_found_as_the_agent_writes_them() {
+        let Some(session) = pg_fixture() else { return };
+        let Session::Postgres { conn, .. } = &session else { unreachable!() };
+        let name = |kind, n: &str| pg_name(conn, kind, n);
+        assert_eq!(name(ObjectKind::Table, "sales.\"order\"").unwrap(), "sales.\"order\"");
+        assert_eq!(name(ObjectKind::Table, "sales.order").unwrap(), "sales.\"order\"");
+        assert_eq!(name(ObjectKind::Table, "order_item").unwrap(), "sales.order_item");
+        assert_eq!(name(ObjectKind::Table, "odd table").unwrap(), "\"Mixed Case\".\"Odd Table\"");
+        assert_eq!(name(ObjectKind::Procedure, "cancel_order").unwrap().split('(').next(), Some("sales.cancel_order"));
+        // Two overloads: which one is the agent's to say
+        assert!(name(ObjectKind::Function, "sales.order_total").unwrap_err().contains("order_total(bigint)"));
+        assert_eq!(name(ObjectKind::Function, "order_total(bigint)").unwrap(), "sales.order_total(bigint)");
+        assert!(name(ObjectKind::Table, "nothing_here").is_err());
+        let ddl =
+            pg_meta::ddl::script(conn, ObjectKind::Sequence, &name(ObjectKind::Sequence, "order_number").unwrap())
+                .unwrap();
+        assert!(!ddl.to_lowercase().contains("restart"), "a sequence's DDL holds no value of it");
+    }
+
+    #[test]
+    fn postgresql_activity_has_no_values_and_no_one_named() {
+        let Some(session) = pg_fixture() else { return };
+        let Session::Postgres { conn, .. } = &session else { unreachable!() };
+        let tx = session.begin(TxOptions { read_only: true, ..Default::default() }).unwrap();
+        let executed = session
+            .execute(
+                tx,
+                "select count(*) from sales.customer where name <> 'secret'",
+                vec![],
+                ExecuteOptions::default(),
+            )
+            .unwrap();
+        if let Some(cursor) = executed.cursor {
+            let _ = session.fetch(cursor, 1);
+            let _ = session.close_cursor(cursor);
+        }
+        let report = pg_activity_of(conn);
+        session.end(tx, TxEnd::Rollback).unwrap();
+        let text = serde_json::to_string(&report.unwrap()).unwrap();
+        assert!(!text.contains("secret"), "a value in a statement");
+        for who in ["usename", "client_addr", "application_name", "\"user\""] {
+            assert!(!text.contains(who), "{who}");
+        }
+        assert!(text.contains("idle in transaction"));
+    }
+
     #[test]
     fn only_one_select_is_run() {
-        assert_eq!(one_select("select * from rdb$database;").unwrap(), "select * from rdb$database");
-        assert!(one_select("with x as (select 1 a from rdb$database) select * from x").is_ok());
-        assert!(one_select("  -- why\n  SELECT 1 FROM RDB$DATABASE  ").is_ok());
+        assert_eq!(one_select_fb("select * from rdb$database;").unwrap(), "select * from rdb$database");
+        assert!(one_select_fb("with x as (select 1 a from rdb$database) select * from x").is_ok());
+        assert!(one_select_fb("  -- why\n  SELECT 1 FROM RDB$DATABASE  ").is_ok());
         for refused in [
             "delete from t",
             "update t set a = 1",
@@ -945,9 +1444,9 @@ mod tests {
             "set term ^ ;\nselect 1 from rdb$database^",
             "",
         ] {
-            assert!(one_select(refused).is_err(), "{refused}");
+            assert!(one_select_fb(refused).is_err(), "{refused}");
         }
-        assert!(one_select("select 'open from rdb$database").is_err());
+        assert!(one_select_fb("select 'open from rdb$database").is_err());
     }
 
     #[test]
@@ -1062,6 +1561,8 @@ mod tests {
             return;
         };
         let conn = Connection::open(&params).expect("connect");
+        let session = Session::Firebird { conn: std::sync::Arc::new(conn), params };
+        let conn = session.firebird().unwrap();
         let first = conn
             .query("select first 1 trim(rdb$relation_name) from rdb$relations where rdb$system_flag = 0 and rdb$view_blr is null order by 1", vec![])
             .expect("tables");
@@ -1069,9 +1570,12 @@ mod tests {
         let quoted = format!("\"{}\"", table.replace('"', "\"\""));
         let direct = conn.query(&format!("select count(*) from {quoted}"), vec![]).expect("count");
         let direct = direct.rows[0][0].as_i64().unwrap();
-        assert_eq!(count_on(&conn, &count_query(&format!("delete from {quoted}")).unwrap()).unwrap(), direct);
-        assert_eq!(count_on(&conn, &count_query(&format!("delete from {quoted} where 1 = 0")).unwrap()).unwrap(), 0);
-        assert_eq!(count_on(&conn, &count_query(&format!("delete from {quoted} rows 1")).unwrap()).unwrap(), direct.min(1));
+        assert_eq!(count_on(&session, &count_query(&format!("delete from {quoted}")).unwrap()).unwrap(), direct);
+        assert_eq!(count_on(&session, &count_query(&format!("delete from {quoted} where 1 = 0")).unwrap()).unwrap(), 0);
+        assert_eq!(
+            count_on(&session, &count_query(&format!("delete from {quoted} rows 1")).unwrap()).unwrap(),
+            direct.min(1)
+        );
     }
 
     #[test]
