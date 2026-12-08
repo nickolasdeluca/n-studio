@@ -640,7 +640,122 @@ With it, what the alpha said it lacked is in, but for signed Windows and
 Linux installers and the debugger's limits: 0.8.0 leaves the alpha, as a
 beta.
 
-not to it.
+### M13 — The engine boundary, and PostgreSQL connects
+
+The second engine, as §8 *Engines* set it up and `docs/POSTGRES.md` sized
+it. This milestone is that study's first phase: the boundary every engine
+plugs into, and PostgreSQL deep enough to work in day to day — connect,
+browse, read the structure, run SQL in a transaction, page through results,
+complete names, and the agent. What writes structure, administers or
+monitors comes in M14–M16. Firebird must not notice: every feature it has
+works as before, and its tests pass unchanged.
+
+**Where the coupling is (at 0.8.2).** The commands and the UI already speak
+engine-neutral data, as M1 drew it. Below them, `registry::Engine` has one
+variant, `AppState` holds `Arc<fb_core::Connection>`, and about 18 backend
+modules call `fb_core`, `fb_meta` or `fb_sql` directly. The data the UI
+receives — `Value`, `ColumnInfo`, `ColumnKind`, `ObjectKind`, `ServerInfo` —
+is defined in the Firebird crates.
+
+**The boundary: an enum, not a trait.**
+- **Neutral types move to a crate of their own** (`crates/db-types`): the
+  values, columns and kinds the UI is sent, and the errors. `fb-core` and
+  `pg-core` both produce them; neither depends on the other.
+- **`src-tauri` dispatches on an enum** of the open connection,
+  `Session::Firebird(..) | Session::Postgres(..)`, in place of
+  `Arc<fb_core::Connection>`. With two engines, a `match` the compiler checks
+  for exhaustiveness finds every place a feature must decide; a trait would
+  have to be guessed from one engine, which §8 warned against. A trait can be
+  drawn later from what the two `match`es turn out to share.
+- **Features one engine lacks are refused, not faked.** Each connection
+  reports its *capabilities* (trace, services, debugger, retaining
+  transactions, …); the UI hides what is not there, and a command reaching
+  the wrong engine fails with a plain message. Firebird-only modules
+  (`trace`, `debugger`, `profiler`, `admin`, `ibexpert`) ask for
+  `session.firebird()?` and are otherwise untouched.
+- The first commits change no behaviour: the types move, the enum comes in
+  with one variant, the capabilities are reported. Only then does PostgreSQL
+  start.
+
+**PostgreSQL itself** (`crates/pg-core`, `pg-meta`, `pg-sql`):
+- **Driver:** `postgres` (the blocking client over `tokio-postgres`), on the
+  connection's own thread, as §2's actor model has it. TLS through rustls,
+  with the usual `sslmode`s (disable, prefer, require, verify-full).
+  SCRAM-SHA-256 and md5 sign-in come with the driver. Cancelling uses its
+  cancel token.
+- **Registration:** host, port (5432), database, user, `sslmode`. The
+  password is kept in the keychain, as for Firebird.
+- **Editor transactions:** read committed, repeatable read or serializable,
+  read-only or not; lock wait becomes `SET LOCAL lock_timeout`. There is no
+  commit or rollback retaining: the capability says so and the toolbar hides
+  them. An error aborts a PostgreSQL transaction, so every statement runs
+  under a savepoint and a failure rolls back to it. The editor's transaction
+  survives an error, as it does on Firebird.
+- **Results:** a portal in the editor's transaction, fetched a page at a
+  time, like a Firebird cursor. The driver reads values in binary. Types the
+  grid has no editor for (json, uuid, inet, interval, arrays, ranges,
+  extension types) arrive as their text form, as DECFLOAT and the time-zone
+  types do on Firebird; each has a `ColumnKind` the grid can show. Which of
+  them need a decoder of our own is the first thing `pg-core` finds out.
+- **Performance tab:** the plan from `EXPLAIN` (never `ANALYZE` unless the
+  user asks, since it runs the statement), times measured around the calls,
+  and reads and writes by table from `pg_stat_xact_user_tables` diffed
+  before and after. That view is the transaction's own, as Firebird's
+  per-table counters are the attachment's.
+- **Explorer and metadata:** read from `pg_catalog`, with **schemas** as a
+  level between the database and the kinds. Inside a schema: tables, views,
+  materialized views, functions, procedures, sequences, types (enums,
+  composites), domains. At the database level: schemas, extensions, roles.
+  Triggers and indexes sit under their table. The DDL comes from
+  `pg_get_*def` where the server has one, and the table's own is composed.
+  The object viewers are read-only here: columns, constraints, indexes,
+  triggers, dependencies (`pg_depend`), DDL.
+- **SQL text:** a lexer that knows `$$…$$` and `$tag$…$tag$`, `E'…'`, `::`
+  and nested `/* */`. A splitter without `SET TERM`. Statement
+  classification and parameters. The editor gets CodeMirror's PostgreSQL
+  dialect, and completion knows schemas and the `search_path`.
+- **The agent:** its tools go through the same dispatch. `run_query` runs in
+  a read-only transaction. `count_affected_rows` also handles
+  `UPDATE … FROM` and `DELETE … USING`. `get_activity` reads
+  `pg_stat_activity` and `pg_locks`; `get_trace_summary` reports that there
+  is no trace on PostgreSQL. The rule stays: metadata, never data.
+- **Versions:** the releases the PostgreSQL project still supports when
+  M13 starts (15 and later at the time of writing).
+
+**Testing.** A PostgreSQL fixture in `docker/` (every type the grid shows,
+several schemas, functions, triggers, an enum, a materialized view) and a CI
+job per version, as Firebird has. Live tests gated on `PG_FIXTURE=1`, and on
+`PG_*` variables for a server of the user's, which is read-only under the
+rule `AGENTS.md` sets for `FB_*` (the rule is extended to say so).
+
+**Order of commits.**
+1. `db-types`, with `fb-core` and `fb-meta` moved onto it.
+2. The `Session` enum and the capabilities, Firebird only.
+3. `pg-core`, the registration dialog and connecting.
+4. The SQL editor and grid on PostgreSQL.
+5. `pg-sql`.
+6. `pg-meta`: the explorer, the viewers and completion.
+7. The agent.
+8. The fixture and CI.
+
+Each step leaves the app releasable.
+
+**Done when:** a PostgreSQL database registers, connects over TLS, shows
+its schemas and objects with their DDL, runs SQL in an editor transaction
+with paging, cancel, the plan and completion, and works with the agent.
+Firebird-only features are hidden on it. Firebird is unchanged.
+
+**Next, sketched:**
+- **M14, write path:** grid editing, structure editing by form, Script
+  Executive with `psql`'s meta-commands, the formatter for PL/pgSQL, the
+  diagram, query builder and comparison.
+- **M15, administration:** `pg_dump` and `pg_restore` when the binaries are
+  installed, `VACUUM`, `ANALYZE` and `REINDEX`, roles and grants, and the
+  server log for superusers.
+- **M16, activity monitor:** `pg_stat_activity`, `pg_locks` and
+  `pg_stat_statements` (§4 of the study). The debugger, through
+  `pldebugger`, only if it is worth it.
+- Migrating between the engines (§6 of the study) waits for M14.
 
 ---
 
