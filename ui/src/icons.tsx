@@ -121,6 +121,27 @@ const glyphs: Record<string, ReactNode> = {
       <path d="M3 6h2.4a1.6 1.6 0 1 1 3.2 0H11v2.6a1.6 1.6 0 1 1 0 3.2V14H3z" />
     </>
   ),
+  // Each engine's mark, beside a registration's database: our own drawings,
+  // an elephant and a phoenix, not the projects' logos
+  "engine-postgres": (
+    <>
+      <path d="M5.4 5C4 3.8 1.8 4.3 1.8 6.5c0 1.9 1.4 3.1 3.4 2.9" />
+      <path d="M10.6 5c1.4-1.2 3.6-.7 3.6 1.5 0 1.9-1.4 3.1-3.4 2.9" />
+      <path d="M7.1 11C5.6 10.6 4.8 9.3 4.9 7.4 5 5 6.3 3.4 8 3.4s3 1.6 3.1 4c.1 1.9-.7 3.2-2.2 3.6v1.6c0 .8.5 1.3 1.2 1.1" />
+      <path d="M7.1 11v1.2" />
+      <path d="M6.6 7.1v.1M9.4 7.1v.1" />
+    </>
+  ),
+  "engine-firebird": (
+    <>
+      <circle cx="8.6" cy="4.1" r="1.2" />
+      <path d="M9.8 4.1h1.3l-1.2.6" />
+      <path d="M8.2 5.3c-.6 1.4-.5 3 .3 4.7" />
+      <path d="M7.9 7.4C6.6 5.4 4.6 3.6 1.8 2.8c.4 1.6 1.2 2.7 2.4 3.4-.7.1-1.4 0-2-.2.9 1.6 2.6 2.4 4.6 2.4" />
+      <path d="M8.6 7.4c1.2-1.6 3-2.8 5.6-3.2-.3 1.5-1 2.5-2 3.2.6.1 1.2 0 1.8-.2-.8 1.5-2.4 2.2-4.2 2.2" />
+      <path d="M7.4 10.4c-1 1-1.3 2.3-.8 3.6M8.5 10.4c-.3 1.2-.2 2.4.5 3.6M9.4 10.2c.9.6 1.4 1.6 1.4 2.8" />
+    </>
+  ),
   chevron: <path d="m6 4 4 4-4 4" />,
   plus: <path d="M8 3v10M3 8h10" />,
   up: <path d="M8 12.6V3.4M4.4 7 8 3.4 11.6 7" />,
@@ -227,6 +248,8 @@ export const kindColor: Record<string, string> = {
   sequence: "text-[#4d8a3a]",
   type: "text-[#8a63d2]",
   extension: "text-[#7a6a32]",
+  "engine-postgres": "text-[#4a7fb5]",
+  "engine-firebird": "text-[#e0662c]",
 };
 
 export function Icon({ name, ...props }: IconProps & { name: string }) {
