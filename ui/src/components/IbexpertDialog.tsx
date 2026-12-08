@@ -3,13 +3,13 @@
 // so the dialog asks where that is, shows what it has, and brings over
 // what is ticked.
 import { useState } from "react";
-import { api, errorText, type FormatStyle, type IbexpertFound, type Registration } from "../api";
+import { api, errorText, type FormatStyle, type FirebirdRegistration, type IbexpertFound } from "../api";
 import { saveFormatStyle } from "../format";
 import { t } from "../i18n";
 import { useStore } from "../store";
 import { Button, Field, inputClass, Modal } from "./Modal";
 
-const blank: Registration = {
+const blank: FirebirdRegistration = {
   engine: "firebird",
   id: "",
   name: "IBExpert",
@@ -40,7 +40,7 @@ function styleSummary(s: FormatStyle): string {
 }
 
 export function IbexpertDialog() {
-  const [source, setSource] = useState<Registration>(blank);
+  const [source, setSource] = useState<FirebirdRegistration>(blank);
   const [password, setPassword] = useState("");
   const [found, setFound] = useState<IbexpertFound | null>(null);
   // The databases ticked, by their place in the list
@@ -50,7 +50,7 @@ export function IbexpertDialog() {
   const [error, setError] = useState<string | null>(null);
 
   const close = () => useStore.getState().openDialog(null);
-  const update = (patch: Partial<Registration>) => {
+  const update = (patch: Partial<FirebirdRegistration>) => {
     setSource((s) => ({ ...s, ...patch }));
     // Another database: what was read is not its
     setFound(null);
@@ -175,7 +175,7 @@ export function IbexpertDialog() {
           />
         </Field>
         <Field label={t("Authentication")} className="col-span-2">
-          <select className={inputClass} value={source.auth} onChange={(e) => update({ auth: e.target.value as Registration["auth"] })}>
+          <select className={inputClass} value={source.auth} onChange={(e) => update({ auth: e.target.value as FirebirdRegistration["auth"] })}>
             <option value="srp">{t("SRP (Firebird 3+)")}</option>
             <option value="legacy">{t("Legacy")}</option>
           </select>

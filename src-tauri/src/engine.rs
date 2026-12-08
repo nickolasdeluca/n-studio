@@ -11,7 +11,7 @@ use std::sync::Arc;
 use fb_core::{ConnectParams, Connection, ServerInfo};
 use serde::Serialize;
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 #[derive(Clone)]
 pub enum Session {
@@ -22,6 +22,11 @@ pub enum Session {
         /// Only in memory, and only while connected.
         params: ConnectParams,
     },
+    Postgres {
+        conn: Arc<pg_core::Connection>,
+        /// As Firebird's: in memory, while connected
+        params: pg_core::ConnectParams,
+    },
 }
 
 impl Session {
@@ -29,6 +34,7 @@ impl Session {
     pub fn firebird(&self) -> AppResult<&Arc<Connection>> {
         match self {
             Session::Firebird { conn, .. } => Ok(conn),
+            Session::Postgres { .. } => Err(unsupported()),
         }
     }
 
@@ -36,6 +42,7 @@ impl Session {
     pub fn firebird_params(&self) -> AppResult<&ConnectParams> {
         match self {
             Session::Firebird { params, .. } => Ok(params),
+            Session::Postgres { .. } => Err(unsupported()),
         }
     }
 
@@ -43,6 +50,7 @@ impl Session {
     pub fn password(&self) -> &str {
         match self {
             Session::Firebird { params, .. } => &params.password,
+            Session::Postgres { params, .. } => &params.password,
         }
     }
 
@@ -51,8 +59,13 @@ impl Session {
         match self {
             Session::Firebird { conn, .. } => ServerView {
                 engine: "firebird",
-                info: conn.info().clone(),
+                info: ServerDetails::Firebird(conn.info().clone()),
                 capabilities: Capabilities::FIREBIRD,
+            },
+            Session::Postgres { conn, .. } => ServerView {
+                engine: "postgres",
+                info: ServerDetails::Postgres(conn.info().clone()),
+                capabilities: Capabilities::POSTGRES,
             },
         }
     }
@@ -77,6 +90,9 @@ pub struct Capabilities {
 impl Capabilities {
     pub const FIREBIRD: Capabilities =
         Capabilities { activity_monitor: true, services: true, debugger: true, retaining: true };
+    /// What M13 brings: none of these yet (M15 and M16 add the first two)
+    pub const POSTGRES: Capabilities =
+        Capabilities { activity_monitor: false, services: false, debugger: false, retaining: false };
 }
 
 /// A connected registration's server, as the UI is told of it
@@ -86,8 +102,21 @@ pub struct ServerView {
     pub engine: &'static str,
     /// The engine's own description of the server
     #[serde(flatten)]
-    pub info: ServerInfo,
+    pub info: ServerDetails,
     pub capabilities: Capabilities,
+}
+
+/// Each engine's description of its server, in its own fields
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum ServerDetails {
+    Firebird(ServerInfo),
+    Postgres(pg_core::ServerInfo),
+}
+
+/// The refusal a feature gives an engine without it
+fn unsupported() -> AppError {
+    AppError::Invalid { message: "This is not available on a PostgreSQL database yet.".into() }
 }
 
 #[cfg(test)]
@@ -106,7 +135,7 @@ mod tests {
             dialect: 3,
             charset: "UTF8".into(),
         };
-        let view = ServerView { engine: "firebird", info, capabilities: Capabilities::FIREBIRD };
+        let view = ServerView { engine: "firebird", info: ServerDetails::Firebird(info), capabilities: Capabilities::FIREBIRD };
         let json = serde_json::to_value(&view).unwrap();
         assert_eq!(json["engine"], "firebird");
         // The engine's own fields stay where the UI has read them since M1

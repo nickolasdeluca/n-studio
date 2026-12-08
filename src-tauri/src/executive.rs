@@ -27,7 +27,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::commands::AppState;
 use crate::error::{AppError, AppResult};
 use crate::files::{self, Encoding};
-use crate::registry::{Engine, Registration};
+use crate::registry::Registration;
 use crate::script::Utf16;
 use crate::secrets;
 
@@ -374,7 +374,7 @@ fn matching<'a>(registrations: &'a [Registration], to: &Connect) -> Option<&'a R
     let port = port.unwrap_or(ConnectParams::default().port);
     let local = |h: &str| matches!(h.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "::1");
     registrations.iter().find(|r| {
-        let Engine::Firebird(s) = &r.engine;
+        let Some(s) = r.firebird() else { return false };
         let same_host = s.host.trim().eq_ignore_ascii_case(&host) || (local(s.host.trim()) && local(&host));
         same_host
             && s.port == port
@@ -474,10 +474,7 @@ impl AppConnector {
         let registrations = state.registry.lock().unwrap().all().to_vec();
         let registration = matching(&registrations, to);
         let base = match registration {
-            Some(r) => {
-                let Engine::Firebird(settings) = &r.engine;
-                settings.connect_params(String::new())
-            }
+            Some(r) => r.firebird().map_or_else(ConnectParams::default, |s| s.connect_params(String::new())),
             None => ConnectParams::default(),
         };
         let mut params = base.with_connect(to, charset.or(self.charset.as_deref()));
@@ -529,7 +526,7 @@ fn connect_lines(settings: &crate::registry::FirebirdSettings, password: Option<
 #[tauri::command]
 pub fn executive_connect_lines(state: State<'_, AppState>, registration: String, with_password: bool) -> AppResult<String> {
     let r = state.registry.lock().unwrap().get(&registration)?.clone();
-    let Engine::Firebird(settings) = &r.engine;
+    let settings = firebird_only(&r)?;
     let password = if with_password {
         let known = state.params(&r.id).ok().map(|p| p.password).or(if r.save_password { secrets::get(&r.id)? } else { None });
         Some(known.ok_or_else(|| AppError::Invalid {
@@ -541,6 +538,13 @@ pub fn executive_connect_lines(state: State<'_, AppState>, registration: String,
     Ok(connect_lines(settings, password.as_deref()))
 }
 
+/// The Firebird settings of a registration the Executive is to run on
+fn firebird_only(r: &Registration) -> AppResult<&crate::registry::FirebirdSettings> {
+    r.firebird().ok_or_else(|| AppError::Invalid {
+        message: format!("{} is not a Firebird database: the Script Executive runs on Firebird only, so far.", r.name),
+    })
+}
+
 /// Where a run starts: the registration's parameters, the password found as
 /// a `CONNECT` would find it
 fn starting_params(state: &AppState, registration: &str, connector: &AppConnector) -> AppResult<ConnectParams> {
@@ -548,7 +552,7 @@ fn starting_params(state: &AppState, registration: &str, connector: &AppConnecto
         return Ok(params);
     }
     let r = state.registry.lock().unwrap().get(registration)?.clone();
-    let Engine::Firebird(settings) = &r.engine;
+    let settings = firebird_only(&r)?;
     let password = match r.save_password.then(|| secrets::get(&r.id)).transpose()?.flatten() {
         Some(password) => password,
         None => connector
@@ -742,7 +746,7 @@ pub async fn executive_end(app: AppHandle, run: u64, how: String) -> AppResult<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{Auth, FirebirdSettings};
+    use crate::registry::{Auth, Engine, FirebirdSettings};
 
     #[test]
     fn a_statement_is_the_same_but_for_spaces_case_and_create_or_alter() {
@@ -845,7 +849,7 @@ mod tests {
     #[test]
     fn connect_lines_name_the_database_and_the_password_only_when_asked() {
         let mut r = registration("a", "srv", 3050, "C:\\data\\x.fdb", true);
-        let Engine::Firebird(settings) = &mut r.engine;
+        let Engine::Firebird(settings) = &mut r.engine else { unreachable!() };
         settings.charset = "WIN1252".into();
         assert_eq!(
             connect_lines(settings, None),

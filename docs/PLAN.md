@@ -681,11 +681,14 @@ is defined in the Firebird crates.
   start.
 
 **PostgreSQL itself** (`crates/pg-core`, `pg-meta`, `pg-sql`):
-- **Driver:** `postgres` (the blocking client over `tokio-postgres`), on the
-  connection's own thread, as §2's actor model has it. TLS through rustls,
-  with the usual `sslmode`s (disable, prefer, require, verify-full).
-  SCRAM-SHA-256 and md5 sign-in come with the driver. Cancelling uses its
-  cancel token.
+- **Driver:** `postgres` (the blocking client over `tokio-postgres`). The
+  client is behind a lock rather than on a thread of its own: it is already
+  safe to move between threads, and the lock runs requests in order, as §2's
+  actor does for Firebird. TLS through rustls, with libpq's `sslmode`s
+  (disable, prefer, require, verify-full; the last checks the certificate
+  against what the system trusts). SCRAM-SHA-256 and md5 sign-in come with
+  the driver. Cancelling uses its cancel token, which does not wait for the
+  lock.
 - **Registration:** host, port (5432), database, user, `sslmode`. The
   password is kept in the keychain, as for Firebird.
 - **Editor transactions:** read committed, repeatable read or serializable,

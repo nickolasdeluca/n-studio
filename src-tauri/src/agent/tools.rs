@@ -328,12 +328,20 @@ fn described(r: &Registration, session: Option<&Session>) -> Value {
         entry.insert("folder".into(), json!(r.folder.join(" / ")));
     }
     entry.insert("connected".into(), json!(session.is_some()));
-    if let Some(Session::Firebird { conn, .. }) = session {
-        let info = conn.info();
-        entry.insert("server".into(), json!(format!("Firebird {}", info.engine_version)));
-        entry.insert("dialect".into(), json!(info.dialect));
-        entry.insert("charset".into(), json!(info.charset));
-        entry.insert("ods".into(), json!(format!("{}.{}", info.ods_major, info.ods_minor)));
+    match session {
+        Some(Session::Firebird { conn, .. }) => {
+            let info = conn.info();
+            entry.insert("server".into(), json!(format!("Firebird {}", info.engine_version)));
+            entry.insert("dialect".into(), json!(info.dialect));
+            entry.insert("charset".into(), json!(info.charset));
+            entry.insert("ods".into(), json!(format!("{}.{}", info.ods_major, info.ods_minor)));
+        }
+        Some(Session::Postgres { conn, .. }) => {
+            let info = conn.info();
+            entry.insert("server".into(), json!(format!("PostgreSQL {}", info.engine_version)));
+            entry.insert("encoding".into(), json!(info.encoding));
+        }
+        None => {}
     }
     Value::Object(entry)
 }
