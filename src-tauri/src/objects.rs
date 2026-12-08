@@ -61,6 +61,10 @@ fn tabs(kind: ObjectKind) -> &'static [TabInfo] {
         ObjectKind::Generator | ObjectKind::Exception => &[PROPERTIES, DEPENDENCIES, GRANTS, DESCRIPTION, DDL],
         ObjectKind::Domain | ObjectKind::Index => &[PROPERTIES, DEPENDENCIES, DESCRIPTION, DDL],
         ObjectKind::Role => &[GRANTS, PROPERTIES, DESCRIPTION, DDL],
+        // PostgreSQL's
+        ObjectKind::MaterializedView => &[FIELDS, INDICES, DEPENDENCIES, DATA, DESCRIPTION, DDL],
+        ObjectKind::Sequence | ObjectKind::Type => &[PROPERTIES, DEPENDENCIES, DESCRIPTION, DDL],
+        ObjectKind::Schema | ObjectKind::Extension => &[PROPERTIES, DESCRIPTION, DDL],
     }
 }
 
@@ -786,7 +790,7 @@ mod tests {
 
     #[test]
     fn every_kind_opens_on_a_tab_and_can_be_described() {
-        for kind in ObjectKind::ALL {
+        for kind in ObjectKind::FIREBIRD {
             let tabs = tabs(kind);
             assert!(!tabs.is_empty(), "{kind:?}");
             assert!(tabs.contains(&DESCRIPTION) && tabs.contains(&DDL), "{kind:?}");

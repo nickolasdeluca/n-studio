@@ -11,7 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (Some(kind), Some(name)) = (args.next(), args.next()) else {
         return Err("usage: ddl <kind> <name>".into());
     };
-    let kind = ObjectKind::ALL
+    let kind = ObjectKind::FIREBIRD
         .into_iter()
         .find(|k| format!("{k:?}").eq_ignore_ascii_case(&kind))
         .ok_or_else(|| format!("unknown kind {kind:?}"))?;

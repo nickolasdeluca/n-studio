@@ -5,6 +5,7 @@
 mod column;
 mod decimal;
 mod editor;
+mod object;
 mod value;
 
 pub use column::{ColumnInfo, ColumnKind};
@@ -13,4 +14,5 @@ pub use editor::{
     BlobContent, CursorId, ExecuteOptions, Executed, Fetched, Isolation, LockWait, Performance, Records, StatementType,
     TablePerformance, TxEnd, TxId, TxOptions,
 };
+pub use object::{DbObject, ObjectKind};
 pub use value::Value;
