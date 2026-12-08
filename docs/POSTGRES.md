@@ -1,10 +1,9 @@
 # PostgreSQL — feasibility study
 
-Status: **study, not a plan.** Written on 2026-11-19 and parked by decision:
-PostgreSQL comes after the Firebird side is complete (`PLAN.md` §8, *Engines*).
-Sizes below were re-measured at 0.8.2 (2026-12-08). When the work starts, it
-becomes a milestone in `PLAN.md` with the engine interface designed before any
-code, and this document becomes its starting point.
+Status: **study, the starting point of M13.** Written on 2026-11-19 and
+parked until the Firebird side was complete (`PLAN.md` §8, *Engines*); taken
+up on 2026-12-08, when its first phase became M13 in `PLAN.md`, with the
+engine boundary designed there. Sizes below were re-measured at 0.8.2.
 
 The question was: what would it take to support PostgreSQL to the same depth as
 Firebird, activity monitor included, and could the agent migrate a database
