@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use db_types::{
     ColumnInfo, ColumnKind, CursorId, ExecuteOptions, Performance, Records, StatementType, TxEnd, TxId, TxOptions, Value,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use crate::commands::{blocking, AppState};
@@ -633,30 +633,83 @@ pub struct StatementRange {
     to: usize,
     /// Past its terminator
     end: usize,
-    kind: fb_sql::StatementKind,
+    kind: StatementKind,
     unterminated_literal: bool,
 }
 
-/// Splits the editor's text into statements, `SET TERM` aware
-#[tauri::command]
-pub async fn sql_statements(text: String) -> Vec<StatementRange> {
-    let mut utf16 = Utf16Cursor::default();
-    fb_sql::split(&text)
-        .into_iter()
-        .map(|s| StatementRange {
-            from: utf16.at(&text, s.range.start),
-            to: utf16.at(&text, s.range.end),
-            end: utf16.at(&text, s.span_end),
-            kind: s.kind,
-            unterminated_literal: s.unterminated_literal,
-        })
-        .collect()
+/// Whose SQL a text is: the engine of the registration it is written for
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Dialect {
+    #[default]
+    Firebird,
+    Postgres,
 }
 
-/// A statement's parameters: its `:name`s turned into `?`, and each one's name
+/// What a statement is, for the editor: SQL, or a client's command that no
+/// server takes
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StatementKind {
+    Sql,
+    /// Firebird's `SET TERM`, which the splitter handles
+    SetTerm { terminator: String },
+    /// An isql command
+    Isql,
+    /// A psql command
+    Psql,
+}
+
+/// Splits the editor's text into statements, as its engine's SQL has them:
+/// `SET TERM` aware on Firebird, dollar-quote aware on PostgreSQL
 #[tauri::command]
-pub async fn statement_parameters(sql: String) -> fb_sql::Parameters {
-    fb_sql::parameters(&sql)
+pub async fn sql_statements(text: String, dialect: Option<Dialect>) -> Vec<StatementRange> {
+    let mut utf16 = Utf16Cursor::default();
+    let mut range = |start: usize, end: usize, span_end: usize, kind: StatementKind, unterminated_literal: bool| {
+        StatementRange {
+            from: utf16.at(&text, start),
+            to: utf16.at(&text, end),
+            end: utf16.at(&text, span_end),
+            kind,
+            unterminated_literal,
+        }
+    };
+    match dialect.unwrap_or_default() {
+        Dialect::Firebird => fb_sql::split(&text)
+            .into_iter()
+            .map(|s| {
+                let kind = match s.kind {
+                    fb_sql::StatementKind::Sql => StatementKind::Sql,
+                    fb_sql::StatementKind::SetTerm { terminator } => StatementKind::SetTerm { terminator },
+                    fb_sql::StatementKind::Isql => StatementKind::Isql,
+                };
+                range(s.range.start, s.range.end, s.span_end, kind, s.unterminated_literal)
+            })
+            .collect(),
+        Dialect::Postgres => pg_sql::split(&text)
+            .into_iter()
+            .map(|s| {
+                let kind = match s.kind {
+                    pg_sql::StatementKind::Sql => StatementKind::Sql,
+                    pg_sql::StatementKind::Psql => StatementKind::Psql,
+                };
+                range(s.range.start, s.range.end, s.span_end, kind, s.unterminated_literal)
+            })
+            .collect(),
+    }
+}
+
+/// A statement's parameters, ready for its engine: on Firebird its `:name`s
+/// turned into `?`, on PostgreSQL into `$n`; and each one's name
+#[tauri::command]
+pub async fn statement_parameters(sql: String, dialect: Option<Dialect>) -> fb_sql::Parameters {
+    match dialect.unwrap_or_default() {
+        Dialect::Firebird => fb_sql::parameters(&sql),
+        Dialect::Postgres => {
+            let p = pg_sql::parameters(&sql);
+            fb_sql::Parameters { sql: p.sql, names: p.names }
+        }
+    }
 }
 
 /// Byte offsets to UTF-16 ones in a single pass, for offsets that only grow
@@ -781,11 +834,28 @@ mod tests {
     #[test]
     fn statement_ranges_count_utf16() {
         let text = "select 'ação 😀' from t;\nselect 2 from rdb$database;".to_string();
-        let ranges = tauri::async_runtime::block_on(sql_statements(text.clone()));
+        let ranges = tauri::async_runtime::block_on(sql_statements(text.clone(), None));
         let units: Vec<u16> = text.encode_utf16().collect();
         let slice = |a: usize, b: usize| String::from_utf16(&units[a..b]).unwrap();
         assert_eq!(slice(ranges[0].from, ranges[0].to), "select 'ação 😀' from t");
         assert_eq!(slice(ranges[0].to, ranges[0].end), ";");
         assert_eq!(slice(ranges[1].from, ranges[1].to), "select 2 from rdb$database");
+    }
+
+    #[test]
+    fn each_dialect_reads_its_own_sql() {
+        let text = "select $$a;b$$;\\set x 1\nselect 2".to_string();
+        let ranges = |dialect| tauri::async_runtime::block_on(sql_statements(text.clone(), Some(dialect)));
+        let postgres = ranges(Dialect::Postgres);
+        assert_eq!(postgres.iter().map(|r| &r.kind).collect::<Vec<_>>(), [&StatementKind::Sql, &StatementKind::Psql, &StatementKind::Sql]);
+        assert_eq!(postgres[0].to, "select $$a;b$$".len());
+        // Firebird has no dollar quoting: its first statement ends inside it
+        assert_eq!(ranges(Dialect::Firebird)[0].to, "select $$a".len());
+
+        let bound = |dialect| tauri::async_runtime::block_on(statement_parameters("select :a, :a".into(), Some(dialect)));
+        assert_eq!(bound(Dialect::Postgres).sql, "select $1, $1");
+        assert_eq!(bound(Dialect::Firebird).sql, "select ?, ?");
+        let dialect: Dialect = serde_json::from_str("\"postgres\"").unwrap();
+        assert_eq!(dialect, Dialect::Postgres);
     }
 }

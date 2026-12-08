@@ -11,6 +11,8 @@ import { catalogCompletion, completionList, objectAt, objectLinks } from "./comp
 import { openObject } from "./dock";
 import { editorLook, firebirdSql } from "./firebird";
 import { editorKeys } from "./keys";
+import { postgresSql } from "./postgres";
+import { engineOf } from "./store";
 
 /** A double click on the name of something the database has opens it, as
  *  the explorer does; the word is still selected, as on any other. Those
@@ -41,7 +43,8 @@ export function sqlExtensions(registration: () => string | undefined | null): Ex
     closeBrackets(),
     completionList,
     highlightSelectionMatches(),
-    firebirdSql,
+    // A registration keeps its engine, so a view keeps its dialect
+    engineOf(registration()) === "postgres" ? postgresSql : firebirdSql,
     catalogCompletion(() => registration() ?? undefined),
     openOnDoubleClick(registration),
     objectLinks(registration),

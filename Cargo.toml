@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/db-types",
     "crates/pg-core",
+    "crates/pg-sql",
     "crates/fb-core",
     "crates/fb-meta",
     "crates/fb-sql",
@@ -33,6 +34,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "serde"
 db-types = { path = "crates/db-types" }
 fb-core = { path = "crates/fb-core" }
 pg-core = { path = "crates/pg-core" }
+pg-sql = { path = "crates/pg-sql" }
 fb-meta = { path = "crates/fb-meta" }
 fb-sql = { path = "crates/fb-sql" }
 

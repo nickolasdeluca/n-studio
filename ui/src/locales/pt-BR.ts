@@ -993,6 +993,11 @@ export const ptBR: Record<string, string> = {
   // src/editors.ts
   "Nothing to execute.": "Nada para executar.",
   "Skipped an isql command: {sql}": "Comando do isql ignorado: {sql}",
+  "Skipped a psql command: {sql}": "Comando do psql ignorado: {sql}",
+  "Executing as a script is not available on PostgreSQL yet: Execute All runs the statements one by one.":
+    "Executar como script ainda não está disponível no PostgreSQL: Executar Tudo roda os comandos um a um.",
+  "Executing as a script is not available on PostgreSQL yet": "Executar como script ainda não está disponível no PostgreSQL",
+  "The formatter knows Firebird's SQL only, so far": "Por enquanto, o formatador conhece só o SQL do Firebird",
   "{n} more message(s) not shown.": "Mais {n} mensagem(ns) não mostrada(s).",
   "{done} executed, {failed} failed, {skipped} skipped of {statements} statement(s) in {time}":
     "{done} executados, {failed} com falha, {skipped} ignorados de {statements} comando(s) em {time}",

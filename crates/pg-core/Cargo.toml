@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 db-types = { workspace = true }
+pg-sql = { workspace = true }
 postgres = { version = "0.19", features = ["with-chrono-0_4", "with-uuid-1", "with-serde_json-1"] }
 postgres-protocol = "0.6"
 bytes = "1"

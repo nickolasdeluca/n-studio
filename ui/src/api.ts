@@ -326,7 +326,8 @@ export interface StatementRange {
   to: number;
   /** Past the terminator */
   end: number;
-  kind: { type: "sql" } | { type: "set_term"; terminator: string } | { type: "isql" };
+  /** isql commands are Firebird's, psql ones PostgreSQL's: no server takes either */
+  kind: { type: "sql" } | { type: "set_term"; terminator: string } | { type: "isql" } | { type: "psql" };
   unterminatedLiteral: boolean;
 }
 
@@ -1286,8 +1287,9 @@ export const api = {
     invoke<null>("debug_start", { id, run, kind, name, inputs, breakpoints, step }),
   debugCommand: (run: number, command: DebugCommand, breakpoints: number[] | null) =>
     invoke<boolean>("debug_command", { run, command, breakpoints }),
-  sqlStatements: (text: string) => invoke<StatementRange[]>("sql_statements", { text }),
-  statementParameters: (sql: string) => invoke<Parameters>("statement_parameters", { sql }),
+  /** `dialect` is the engine whose SQL the text is */
+  sqlStatements: (text: string, dialect: Registration["engine"]) => invoke<StatementRange[]>("sql_statements", { text, dialect }),
+  statementParameters: (sql: string, dialect: Registration["engine"]) => invoke<Parameters>("statement_parameters", { sql, dialect }),
   /** Starts the agent, Claude Code or Codex, in `folder`, or with no project in the app's own
    *  folder, ending one that runs: which start it
    *  is, what its `agent-output` and `agent-exit` events carry */

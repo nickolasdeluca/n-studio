@@ -175,6 +175,11 @@ export function can(id: string, capability: keyof Capabilities): boolean {
   return useStore.getState().servers[id]?.capabilities[capability] ?? false;
 }
 
+/** A registration's engine, which says whose SQL its editors hold */
+export function engineOf(id: string | null | undefined): Registration["engine"] {
+  return useStore.getState().registrations.find((r) => r.id === id)?.engine ?? "firebird";
+}
+
 export const useStore = create<State>()((set, get) => ({
   registrations: [],
   charsets: [],

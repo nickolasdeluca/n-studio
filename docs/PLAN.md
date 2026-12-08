@@ -725,10 +725,16 @@ is defined in the Firebird crates.
   `pg_get_*def` where the server has one, and the table's own is composed.
   The object viewers are read-only here: columns, constraints, indexes,
   triggers, dependencies (`pg_depend`), DDL.
-- **SQL text:** a lexer that knows `$$…$$` and `$tag$…$tag$`, `E'…'`, `::`
-  and nested `/* */`. A splitter without `SET TERM`. Statement
-  classification and parameters. The editor gets CodeMirror's PostgreSQL
-  dialect, and completion knows schemas and the `search_path`.
+- **SQL text (`pg-sql`):** a lexer that knows `$$…$$` and `$tag$…$tag$`,
+  `E'…'`, `::` and nested `/* */`. A splitter without `SET TERM`: it reads
+  through a `BEGIN ATOMIC … END` body, and a line starting with a backslash
+  is a psql command, skipped as isql ones are. Statement classification.
+  Parameters are `$n`; the editor's `:name` becomes the next number after
+  the `$n`s written, the same one each time the name appears; a routine's
+  body and a `PREPARE` take none from the client. The editor gets
+  CodeMirror's PostgreSQL dialect, and completion knows schemas and the
+  `search_path`. The formatter and *Execute as Script* stay Firebird's in
+  M13: on PostgreSQL they are disabled, and *Execute All* runs a script.
 - **The agent:** its tools go through the same dispatch. `run_query` runs in
   a read-only transaction. `count_affected_rows` also handles
   `UPDATE … FROM` and `DELETE … USING`. `get_activity` reads

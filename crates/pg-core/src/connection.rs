@@ -482,6 +482,22 @@ mod live {
     }
 
     #[test]
+    fn the_editors_named_parameters_reach_the_server_as_numbers() {
+        let Some(conn) = connect() else { return };
+        let tx = conn.begin(read_only()).unwrap();
+        let bound = pg_sql::parameters("select :a::int * 10 + :b::int + :a::int, $1::text is null");
+        assert_eq!(bound.names, [None, Some("a".into()), Some("b".into())]);
+        let types: Vec<_> = conn.describe_params(tx, &bound.sql).unwrap().into_iter().map(|p| p.type_name).collect();
+        assert_eq!(types, ["text", "integer", "integer"]);
+        let x = conn
+            .execute(tx, &bound.sql, vec![Value::Null, "4".into(), "2".into()], ExecuteOptions::default())
+            .unwrap();
+        let row = conn.fetch(x.cursor.unwrap(), 1).unwrap().rows.remove(0);
+        assert_eq!(row, vec![Value::Integer(46), Value::Boolean(true)]);
+        conn.end(tx, TxEnd::Rollback).unwrap();
+    }
+
+    #[test]
     fn cancel_stops_an_editors_statement() {
         let Some(conn) = connect() else { return };
         let conn = std::sync::Arc::new(conn);
