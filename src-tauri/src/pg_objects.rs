@@ -42,8 +42,11 @@ pub fn content(conn: &Connection, kind: ObjectKind, name: &str, tab: &str) -> Ap
                 sections: vec![dependencies("Uses", &found.uses), dependencies("Used by", &found.used_by)],
             }
         }
-        // Rows are read here and changed in an editor, in M13
-        ("data", ObjectKind::Table | ObjectKind::View | ObjectKind::MaterializedView) => {
+        // A table's rows are changed in the grid when its key tells them apart
+        ("data", ObjectKind::Table) => {
+            TabContent::Data { sql: format!("select * from {name}"), edit: pg_meta::data::editing(conn, name)? }
+        }
+        ("data", ObjectKind::View | ObjectKind::MaterializedView) => {
             TabContent::Data { sql: format!("select * from {name}"), edit: None }
         }
         ("fields", ObjectKind::Table | ObjectKind::View | ObjectKind::MaterializedView) => {

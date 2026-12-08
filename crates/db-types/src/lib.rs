@@ -3,6 +3,7 @@
 //! depend on nothing of each other; the app and the UI read only these.
 
 pub mod catalog;
+pub mod rows;
 mod column;
 mod decimal;
 mod editor;

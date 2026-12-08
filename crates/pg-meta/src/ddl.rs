@@ -128,7 +128,7 @@ fn table(conn: &Connection, name: &str) -> Result<String> {
 /// A name of the catalog's, quoted where SQL needs it. Lower case letters,
 /// digits and `_` read back bare unless they are a keyword, which the
 /// server knows better: what is not plain is quoted here, the rest asked.
-fn quote_name(name: &str) -> String {
+pub(crate) fn quote_name(name: &str) -> String {
     let plain = name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
     if plain && !RESERVED.contains(&name) {
