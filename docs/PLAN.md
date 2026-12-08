@@ -774,13 +774,18 @@ is defined in the Firebird crates.
 
   The rule stays: metadata, never data.
 - **Versions:** the releases the PostgreSQL project still supports when
-  M13 starts (15 and later at the time of writing).
+  M13 starts: 15 to 19 (14 reached its end in November 2026).
 
-**Testing.** A PostgreSQL fixture in `docker/` (every type the grid shows,
-several schemas, functions, triggers, an enum, a materialized view) and a CI
-job per version, as Firebird has. Live tests gated on `PG_FIXTURE=1`, and on
-`PG_*` variables for a server of the user's, which is read-only under the
-rule `AGENTS.md` sets for `FB_*` (the rule is extended to say so).
+**Testing.** A PostgreSQL fixture in `docker/seed-postgres` (every type the
+grid shows, several schemas, functions, triggers, an enum, a materialized
+view, an extension), which the official image loads as it first starts,
+and a CI job per version, as Firebird has. Each server takes TLS with the
+image's self-signed certificate, and the tests connect with
+`sslmode=require`, so every job also proves the connection is encrypted.
+The app's own live tests run on the newest version. Live tests are gated
+on `PG_FIXTURE=1`, and on `PG_*` variables for a server of the user's,
+which is read-only under the rule `AGENTS.md` sets for `FB_*` (the rule is
+extended to say so).
 
 **Order of commits.**
 1. `db-types`, with `fb-core` and `fb-meta` moved onto it.

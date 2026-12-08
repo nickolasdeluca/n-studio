@@ -1,4 +1,4 @@
-# Firebird version matrix for N Studio integration tests.
+# Firebird and PostgreSQL version matrices for N Studio integration tests.
 #
 #   docker compose -f docker/compose.yml up -d
 #
@@ -57,3 +57,44 @@ services:
       FIREBIRD_DATABASE: fixture.fdb
     volumes:
       - ./seed:/seed:ro
+
+  # PostgreSQL: the releases the project still supports. Each one makes the
+  # fixture database from docker/seed-postgres on its first start, and
+  # takes TLS with the image's self-signed certificate (sslmode require
+  # encrypts without checking it).
+  #   15 -> 5415   16 -> 5416   17 -> 5417   18 -> 5418   19 -> 5419
+  pg15: &postgres
+    image: postgres:15
+    ports: ["5415:5432"]
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: nstudio_test
+    command:
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
+      - -c
+      - ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
+    volumes:
+      - ./seed-postgres:/docker-entrypoint-initdb.d:ro
+
+  pg16:
+    <<: *postgres
+    image: postgres:16
+    ports: ["5416:5432"]
+
+  pg17:
+    <<: *postgres
+    image: postgres:17
+    ports: ["5417:5432"]
+
+  pg18:
+    <<: *postgres
+    image: postgres:18
+    ports: ["5418:5432"]
+
+  pg19:
+    <<: *postgres
+    image: postgres:19
+    ports: ["5419:5432"]

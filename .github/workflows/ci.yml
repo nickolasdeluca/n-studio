@@ -18,7 +18,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # The grid spikes need WebKitGTK / windowing libraries; the driver does not.
-      - run: cargo test -p rsfbclient-core -p rsfbclient-rust -p fb-core -p fb-meta -p fb-sql -p fb-probe
+      - run: cargo test -p rsfbclient-core -p rsfbclient-rust -p db-types -p fb-core -p fb-meta -p fb-sql -p fb-probe -p pg-core -p pg-sql -p pg-meta
 
   app:
     name: app (UI + Tauri backend)
@@ -179,3 +179,85 @@ jobs:
           docker compose -f docker/compose.yml logs ${{ matrix.service }}
           docker compose -f docker/compose.yml exec -T ${{ matrix.service }} \
             sh -c 'cat /opt/firebird/firebird.log /usr/local/firebird/firebird.log /var/firebird/log/firebird.log 2>/dev/null | tail -200' || true
+
+  postgres:
+    name: PostgreSQL ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { version: "15", service: pg15, port: 5415 }
+          - { version: "16", service: pg16, port: 5416 }
+          - { version: "17", service: pg17, port: 5417 }
+          - { version: "18", service: pg18, port: 5418 }
+          # The app's own live tests too, on the newest: they need the UI
+          # built and Tauri's Linux libraries, which the others do without
+          - { version: "19", service: pg19, port: 5419, app: true }
+    env:
+      PG_HOST: localhost
+      PG_PORT: ${{ matrix.port }}
+      PG_DB: nstudio_test
+      PG_USER: postgres
+      PG_PASS: postgres
+      # Encrypted, with the image's self-signed certificate
+      PG_SSLMODE: require
+      PG_FIXTURE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # The server makes the fixture database from docker/seed-postgres as
+      # it first starts
+      - name: Start PostgreSQL
+        run: docker compose -f docker/compose.yml up -d ${{ matrix.service }}
+
+      # Build while the server starts.
+      - run: cargo test --no-run -p pg-core -p pg-sql -p pg-meta
+
+      - uses: actions/setup-node@v4
+        if: matrix.app
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Tauri's Linux dependencies
+        if: matrix.app
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+      - name: Build the app's tests
+        if: matrix.app
+        run: |
+          (cd ui && npm ci && npm run build)
+          cargo test --no-run -p n-studio
+
+      # While the fixture is being made the server listens on its socket
+      # only: an answer over TCP from one of its tables means it is done
+      - name: Wait for the fixture database
+        run: |
+          for _ in $(seq 90); do
+            if docker compose -f docker/compose.yml exec -T -e PGPASSWORD=postgres ${{ matrix.service }} \
+                 psql -h 127.0.0.1 -U postgres -d nstudio_test -tAc 'select 1 from sales.customer limit 1' >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose -f docker/compose.yml logs ${{ matrix.service }}
+          exit 1
+
+      - name: Live tests
+        timeout-minutes: 5
+        run: cargo test -p pg-core -p pg-sql -p pg-meta
+
+      # The app's tests that reach a server: the object tabs, the editor's
+      # parameters, the agent's tools
+      - name: App live tests
+        if: matrix.app
+        timeout-minutes: 10
+        run: cargo test -p n-studio
+
+      - name: Server log
+        if: failure()
+        run: docker compose -f docker/compose.yml logs ${{ matrix.service }}
