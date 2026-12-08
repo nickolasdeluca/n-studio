@@ -13,12 +13,12 @@ use std::thread;
 use std::time::Instant;
 
 use crate::editor::{
-    BlobContent, ColumnInfo, CursorId, ExecuteOptions, Executed, Fetched, Performance, StatementType, TxEnd, TxId,
+    BlobContent, CursorId, ExecuteOptions, Executed, Fetched, Performance, StatementType, TxEnd, TxId,
     TxOptions,
 };
 use crate::error::{Error, Result};
 use crate::params::{charset_by_name, ConnectParams, Dialect};
-use crate::value::Value;
+use db_types::{ColumnInfo, Value};
 
 /// A live attachment, driven by its own thread. Dropping it detaches.
 pub struct Connection {
@@ -398,7 +398,7 @@ impl Actor {
     fn run(&mut self, tr: &mut rsfbclient_rust::TrHandle, sql: &str, params: Vec<Value>) -> Result<QueryResult> {
         let (stmt_type, mut stmt) = self.cli.prepare_statement(&mut self.db, tr, self.dialect, sql)?;
         let columns = stmt.column_names().map(str::to_owned).collect();
-        let params = params.into_iter().map(SqlType::try_from).collect::<Result<Vec<_>>>();
+        let params = params.into_iter().map(crate::value::to_sql).collect::<Result<Vec<_>>>();
         let params = match params {
             Ok(p) => p,
             Err(e) => {
@@ -411,7 +411,7 @@ impl Actor {
         let mut rows = Vec::new();
         if stmt_type == StmtType::Select {
             while let Some(row) = self.cli.fetch(&mut self.db, tr, &mut stmt)? {
-                rows.push(row.into_iter().map(|c| c.value.into()).collect());
+                rows.push(row.into_iter().map(|c| crate::value::from_sql(c.value)).collect());
             }
         }
         self.cli.free_statement(&mut stmt, FreeStmtOp::Drop)?;
@@ -462,7 +462,7 @@ impl Actor {
         let described = self.cli.describe_params(&mut stmt);
         let _ = self.cli.free_statement(&mut stmt, FreeStmtOp::Drop);
         let dialect = self.dialect as u32;
-        Ok(described?.iter().map(|c| ColumnInfo::describe(c, dialect)).collect())
+        Ok(described?.iter().map(|c| crate::editor::describe(c, dialect)).collect())
     }
 
     fn execute(
@@ -526,7 +526,7 @@ impl Actor {
         }
 
         let dialect = self.dialect as u32;
-        let columns: Vec<ColumnInfo> = stmt.columns().iter().map(|c| ColumnInfo::describe(c, dialect)).collect();
+        let columns: Vec<ColumnInfo> = stmt.columns().iter().map(|c| crate::editor::describe(c, dialect)).collect();
         let (plan, explained_plan) = if options.plan && statement_type.has_plan() {
             // A plan that cannot be had does not stop the statement
             self.cli.statement_plans(&mut stmt, explained).unwrap_or_default()
@@ -536,7 +536,7 @@ impl Actor {
 
         let result = params
             .into_iter()
-            .map(SqlType::try_from)
+            .map(crate::value::to_sql)
             .collect::<Result<Vec<_>>>()
             .and_then(|params| self.run_prepared(tx, &mut stmt, statement_type, params, options));
         let (rows, execute_ms, before) = match result {
@@ -590,7 +590,7 @@ impl Actor {
         // A procedure with outputs answers with its row, in the same round trip
         if statement_type == StatementType::ExecProcedure && !stmt.columns().is_empty() {
             let row = self.cli.execute2(&mut self.db, tr, stmt, params)?;
-            rows.push(row.into_iter().map(|c| c.value.into()).collect());
+            rows.push(row.into_iter().map(|c| crate::value::from_sql(c.value)).collect());
         } else {
             self.cli.execute(&mut self.db, tr, stmt, params)?;
         }
@@ -705,7 +705,7 @@ impl Actor {
 /// An editor's cursor leaves blobs unread
 fn fetched_value(c: FetchedColumn) -> Value {
     match c {
-        FetchedColumn::Value(c) => c.value.into(),
+        FetchedColumn::Value(c) => crate::value::from_sql(c.value),
         FetchedColumn::Blob { id, binary } => Value::BlobRef { id: id.raw(), text: !binary },
     }
 }

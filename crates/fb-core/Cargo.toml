@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+db-types = { workspace = true }
 rsfbclient-core = { workspace = true }
 rsfbclient-rust = { workspace = true }
 thiserror = { workspace = true }

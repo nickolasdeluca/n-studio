@@ -17,7 +17,7 @@ mod value;
 
 pub use connection::{Connection, QueryResult, ServerInfo};
 pub use editor::{
-    BlobContent, ColumnInfo, ColumnKind, CursorId, ExecuteOptions, Executed, Fetched, Isolation, LockWait,
+    BlobContent, CursorId, ExecuteOptions, Executed, Fetched, Isolation, LockWait,
     Performance, Records, StatementType, TablePerformance, TxEnd, TxId, TxOptions,
 };
 pub use error::{Error, Result};
@@ -35,5 +35,4 @@ pub use trace::{
     TraceReader,
 };
 pub use params::{charset_names, decode_as, split_database, AuthPlugin, ConnectParams, Dialect};
-pub use rsfbclient_core::Decimal;
-pub use value::Value;
+pub use db_types::{ColumnInfo, ColumnKind, Decimal, Value};
