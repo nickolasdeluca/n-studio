@@ -7,11 +7,30 @@ import { closePanel, openEditor } from "../dock";
 import { t } from "../i18n";
 import { request, type PendingAction } from "../pending";
 import { defaultTx, newRun, runScript } from "../script";
-import { useStore, type Dialog } from "../store";
+import { engineOf, useStore, type Dialog } from "../store";
 import { useViewers } from "../viewers";
 import { Button, Modal } from "./Modal";
 
 type Compile = Extract<Dialog, { type: "compile" }>;
+
+const plain = { plan: false, performance: false };
+
+/** PostgreSQL's way, which has no Script Executive yet: the script's
+ *  statements one by one in `tx`, up to the first that fails */
+async function runStatements(registration: string, tx: number, script: string) {
+  const ranges = (await api.sqlStatements(script, "postgres")).filter((r) => r.kind.type === "sql");
+  let done = 0;
+  for (const [index, r] of ranges.entries()) {
+    try {
+      await api.editorExecute(registration, tx, script.slice(r.from, r.to), [], plain, 0);
+      done++;
+    } catch (e) {
+      const problem: ScriptProblem = { index, from: r.from, to: r.to, error: errorText(e), sqlcode: null };
+      return { problems: [problem], done };
+    }
+  }
+  return { problems: [] as ScriptProblem[], done };
+}
 
 interface Failure {
   /** What the server refused, with the statement it refused */
@@ -38,6 +57,11 @@ export function CompileDialog({ dialog }: { dialog: Compile }) {
       setRunning(false);
       return;
     }
+    if (engineOf(registration) === "postgres") {
+      await ownTransaction();
+      setRunning(false);
+      return;
+    }
     try {
       const options = { stopOnError: true, autoDdl: false, atomic: true };
       const end = await runScript(newRun(), registration, null, defaultTx, script, options, (e) => problems.push(...e.problems));
@@ -59,19 +83,52 @@ export function CompileDialog({ dialog }: { dialog: Compile }) {
     }
   };
 
+  // PostgreSQL: a transaction of the dialog's own, committed when every
+  // statement ran and rolled back otherwise
+  const ownTransaction = async () => {
+    let tx: number | null = null;
+    try {
+      tx = await api.editorBegin(registration, defaultTx);
+      const { problems, done } = await runStatements(registration, tx, script);
+      if (problems.length === 0 && done > 0) {
+        await api.editorEnd(registration, tx, "commit");
+        metadataChanged(registration);
+        dialog.done?.();
+        close();
+        return;
+      }
+      await api.editorEnd(registration, tx, "rollback");
+      setFailure({
+        problems,
+        note: problems.length > 0 ? t("Nothing was changed: the transaction was rolled back.") : t("There is nothing to run in this script."),
+      });
+    } catch (e) {
+      if (tx !== null) await api.editorEnd(registration, tx, "rollback").catch(() => {});
+      setFailure({ problems: [], note: errorText(e) });
+    }
+  };
+
   // In an editor's transaction, which stays as it was: a savepoint is what
   // undoes the statements that ran when one of them fails
   const within = async (tx: number) => {
-    const plain = { plan: false, performance: false };
+    const postgres = engineOf(registration) === "postgres";
     const point = (sql: string) => api.editorExecute(registration, tx, sql, [], plain, 0);
     const problems: ScriptProblem[] = [];
     try {
       await point("SAVEPOINT NSTUDIO_ROWS");
-      const options = { stopOnError: true, autoDdl: false, atomic: false };
-      const end = await runScript(newRun(), registration, tx, defaultTx, script, options, (e) => problems.push(...e.problems));
-      const errors = [...problems, ...end.problems].filter((p) => p.error !== null);
-      if (errors.length === 0 && end.done > 0) {
-        await point("RELEASE SAVEPOINT NSTUDIO_ROWS ONLY");
+      let errors: ScriptProblem[];
+      let done: number;
+      if (postgres) {
+        ({ problems: errors, done } = await runStatements(registration, tx, script));
+      } else {
+        const options = { stopOnError: true, autoDdl: false, atomic: false };
+        const end = await runScript(newRun(), registration, tx, defaultTx, script, options, (e) => problems.push(...e.problems));
+        errors = [...problems, ...end.problems].filter((p) => p.error !== null);
+        done = end.done;
+      }
+      if (errors.length === 0 && done > 0) {
+        // PostgreSQL's RELEASE has no ONLY: it releases what came after too
+        await point(postgres ? "RELEASE SAVEPOINT NSTUDIO_ROWS" : "RELEASE SAVEPOINT NSTUDIO_ROWS ONLY");
         dialog.done?.();
         close();
         return;

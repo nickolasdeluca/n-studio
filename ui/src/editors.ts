@@ -27,7 +27,7 @@ import { newRun, runScript } from "./script";
 import { askParams, forgetParams, paramFields } from "./params";
 import { editCount, noEdits, type RowEdits } from "./rowEdits";
 import { selectEditing, tableOf, type SelectEditing } from "./selectEdit";
-import { blanked, sources } from "./sqlScope";
+import { blanked, sources, stored } from "./sqlScope";
 import { engineOf } from "./store";
 
 /** Rows fetched with the execute, and per page as the grid scrolls */
@@ -664,7 +664,16 @@ export const useEditors = create<State>()((set, get) => {
     // A union's columns are said to be its first select's, whose rows only
     // some of them are
     if (/\bunion\b/i.test(blanked(sql))) return;
-    const table = tableOf(executed.columns, sources(sql, 0).map((s) => s.relation));
+    // What the statement reads, by the names its columns give their tables:
+    // on PostgreSQL a name may be written without its schema
+    const postgres = engineOf(tab.registration) === "postgres";
+    const relations = [...new Set(executed.columns.map((c) => c.relation).filter(Boolean))];
+    const read = sources(sql, 0, postgres ? "lower" : "upper").map((s) => {
+      if (!postgres) return s.relation;
+      const named = relations.find((r) => stored(r, "lower") === s.relation || stored(r, "lower").endsWith(`.${s.relation}`));
+      return named ?? s.relation;
+    });
+    const table = tableOf(executed.columns, read);
     if (!table) return;
     const key = `${tab.registration}:${table}`;
     let asked = editings.get(key);

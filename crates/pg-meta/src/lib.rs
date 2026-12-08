@@ -11,6 +11,7 @@
 
 pub mod activity;
 pub mod complete;
+pub mod data;
 pub mod ddl;
 pub mod deps;
 pub mod table;

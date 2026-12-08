@@ -55,8 +55,8 @@ pub(crate) fn kind(ty: &Type) -> ColumnKind {
     }
 }
 
-/// A result column. Which table it comes from is not looked up yet: the
-/// server gives its oid only.
+/// A result column. Which table's column it is, the server says by numbers:
+/// the lane looks their names up.
 pub(crate) fn column(c: &Column) -> ColumnInfo {
     ColumnInfo {
         name: c.name().to_string(),

@@ -733,6 +733,15 @@ is defined in the Firebird crates.
   triggers, parameters, properties, dependencies (`pg_depend`, through a
   view's rewrite rule and a table's constraints, defaults and triggers),
   description and DDL. Their menus open an object and extract its DDL.
+- **Grid editing,** brought forward from M14 because testing 0.9.0 asked
+  for it: a select's rows, and a table's Data tab, change in the grid as on
+  Firebird. The server says which table's column each result column is,
+  by oid and number, and the lane looks their names up. A table is edited
+  by its primary key, else a unique one without nulls; generated columns
+  and `GENERATED ALWAYS` identities take no value. A value goes as a
+  string literal the server reads as the column's type. With no Script
+  Executive on PostgreSQL yet, the apply dialog runs the statements itself:
+  in the editor's transaction under a savepoint, or in one of its own.
 - **Completion on PostgreSQL** folds unquoted names to lower case. A
   relation is called what a statement calls it: bare where the
   `search_path` finds it, `schema.name` elsewhere; `schema.` completes what
@@ -805,7 +814,7 @@ with paging, cancel, the plan and completion, and works with the agent.
 Firebird-only features are hidden on it. Firebird is unchanged.
 
 **Next, sketched:**
-- **M14, write path:** grid editing, structure editing by form, Script
+- **M14, write path:** structure editing by form, Script
   Executive with `psql`'s meta-commands, the formatter for PL/pgSQL, the
   diagram, query builder and comparison.
 - **M15, administration:** `pg_dump` and `pg_restore` when the binaries are

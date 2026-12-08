@@ -240,9 +240,9 @@ pub async fn extract_metadata(app: AppHandle, id: String, objects: Vec<ObjectRef
 /// is no table, or a table whose rows nothing tells apart.
 #[tauri::command]
 pub async fn row_editing(app: AppHandle, id: String, table: String) -> AppResult<Option<RowEditing>> {
-    blocking(app, move |state| {
-        let conn = state.firebird(&id)?;
-        Ok(fb_meta::table(&conn, &table).ok().and_then(|table| data::editing(&table)))
+    blocking(app, move |state| match state.session(&id)? {
+        Session::Firebird { conn, .. } => Ok(fb_meta::table(&conn, &table).ok().and_then(|table| data::editing(&table))),
+        Session::Postgres { conn, .. } => Ok(pg_meta::data::editing(&conn, &table).ok().flatten()),
     })
     .await
 }
@@ -252,7 +252,19 @@ pub async fn row_editing(app: AppHandle, id: String, table: String) -> AppResult
 #[tauri::command]
 pub async fn data_changes_script(app: AppHandle, id: String, table: String, changes: RowChanges) -> AppResult<String> {
     blocking(app, move |state| {
-        let conn = state.firebird(&id)?;
+        let conn = match state.session(&id)? {
+            Session::Firebird { conn, .. } => conn,
+            Session::Postgres { conn, .. } => {
+                let statements = pg_meta::data::statements(&conn, &table, &changes).map_err(|e| match e {
+                    pg_core::Error::Client { message } => AppError::Invalid { message },
+                    e => e.into(),
+                })?;
+                if statements.is_empty() {
+                    return Err(AppError::Invalid { message: "Nothing was changed.".into() });
+                }
+                return Ok(statements.join("\n") + "\n");
+            }
+        };
         let ctx = fb_meta::ddl::Context::of(conn.info());
         let statements = data::statements(&fb_meta::table(&conn, &table)?, &changes, &ctx).map_err(|e| match e {
             // What the grid sent does not fit the table: nothing went wrong with the connection

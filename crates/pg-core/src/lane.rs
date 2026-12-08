@@ -277,7 +277,8 @@ fn run_statement(
     let prepared = Instant::now();
     let statement = tx.prepare(sql)?;
     let prepare_ms = ms(prepared);
-    let columns: Vec<ColumnInfo> = statement.columns().iter().map(types::column).collect();
+    let mut columns: Vec<ColumnInfo> = statement.columns().iter().map(types::column).collect();
+    origins(tx, &statement, &mut columns)?;
     let params: Vec<Param> = params.into_iter().map(Param).collect();
     let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
     let plan = if options.plan && statement::explainable(kind) { explain(tx, sql, &refs) } else { None };
@@ -319,6 +320,34 @@ fn run_statement(
         done.performance = Some(performance(&before, &counters(tx)?));
     }
     Ok(done)
+}
+
+/// Which table's column each result column is, where it is one: the
+/// server gives the table's oid and the column's number, and the catalog
+/// their names. The table is named as SQL names it, with its schema.
+fn origins(tx: &mut Transaction<'_>, statement: &postgres::Statement, columns: &mut [ColumnInfo]) -> Result<()> {
+    let mut tables: Vec<u32> = statement.columns().iter().filter_map(|c| c.table_oid()).collect();
+    if tables.is_empty() {
+        return Ok(());
+    }
+    tables.sort_unstable();
+    tables.dedup();
+    let found = tx.query(
+        "select a.attrelid::int8, a.attnum::int4, quote_ident(n.nspname) || '.' || quote_ident(c.relname), a.attname::text \
+         from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace \
+         where a.attrelid = any ($1) and a.attnum > 0",
+        &[&tables],
+    )?;
+    for (info, column) in columns.iter_mut().zip(statement.columns()) {
+        let (Some(table), Some(number)) = (column.table_oid(), column.column_id()) else { continue };
+        let origin =
+            found.iter().find(|r| r.get::<_, i64>(0) == i64::from(table) && r.get::<_, i32>(1) == i32::from(number));
+        if let Some(row) = origin {
+            info.relation = row.get(2);
+            info.field = row.get(3);
+        }
+    }
+    Ok(())
 }
 
 fn fetch(

@@ -440,6 +440,17 @@ mod live {
     }
 
     #[test]
+    fn a_result_column_says_which_tables_column_it_is() {
+        let Some(conn) = connect() else { return };
+        let tx = conn.begin(read_only()).unwrap();
+        let executed = run(&conn, tx, "select c.relname as name, 1 as one from pg_class c limit 1").unwrap();
+        conn.end(tx, TxEnd::Rollback).unwrap();
+        let name = &executed.columns[0];
+        assert_eq!((name.relation.as_str(), name.field.as_str()), ("pg_catalog.pg_class", "relname"));
+        assert_eq!((executed.columns[1].relation.as_str(), executed.columns[1].field.as_str()), ("", ""));
+    }
+
+    #[test]
     fn a_failed_statement_leaves_the_transaction_going() {
         let Some(conn) = connect() else { return };
         let tx = conn.begin(read_only()).unwrap();
