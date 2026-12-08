@@ -287,7 +287,7 @@ pub async fn object_action_form(
     action: String,
     key: Option<String>,
 ) -> AppResult<Form> {
-    blocking(app, move |state| form(&*state.session(&id)?, kind, &name, &action, &key)).await
+    blocking(app, move |state| form(&*state.firebird(&id)?, kind, &name, &action, &key)).await
 }
 
 fn form(conn: &Connection, kind: ObjectKind, name: &str, action: &str, key: &Option<String>) -> AppResult<Form> {
@@ -459,7 +459,7 @@ pub async fn object_action_script(
     values: HashMap<String, String>,
 ) -> AppResult<ActionScript> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         let statements = statements(&conn, kind, &name, &action, &key, &values)?;
         if statements.is_empty() {
             return Err(AppError::Invalid { message: "Nothing was changed.".into() });

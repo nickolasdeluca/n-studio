@@ -8,12 +8,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use fb_core::{ConnectParams, Connection, ServerInfo};
+use fb_core::{ConnectParams, Connection};
 use fb_meta::{DbObject, ObjectKind};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::admin::Services;
+use crate::engine::{ServerView, Session};
 use crate::editor::Results;
 use crate::error::{AppError, AppResult};
 use crate::registry::{Engine, Registration, Registry};
@@ -30,7 +31,7 @@ use crate::trace::Traces;
 pub struct AppState {
     pub(crate) registry: Mutex<Registry>,
     /// Open connections, by registration id
-    sessions: Mutex<HashMap<String, Arc<Connection>>>,
+    sessions: Mutex<HashMap<String, Session>>,
     pub(crate) results: Results,
     pub(crate) scripts: Scripts,
     pub(crate) executives: Executives,
@@ -38,10 +39,6 @@ pub struct AppState {
     pub(crate) comparisons: Comparisons,
     pub(crate) debuggers: Debuggers,
     pub(crate) traces: Traces,
-    /// What each open connection was made with, for the services manager:
-    /// a connection of its own, to the same server as the same user. Kept
-    /// only while connected, and only in memory.
-    params: Mutex<HashMap<String, ConnectParams>>,
     /// The connection the activity monitor's grids read through, by
     /// registration, with the attachment id of the registration's own: reading
     /// the monitoring tables is a query, and a slow one on a busy server, that
@@ -70,7 +67,6 @@ impl AppState {
             comparisons: Comparisons::default(),
             debuggers: Debuggers::default(),
             traces,
-            params: Mutex::default(),
             monitors: Mutex::default(),
             session_store,
             history,
@@ -78,7 +74,7 @@ impl AppState {
         }
     }
 
-    pub(crate) fn session(&self, id: &str) -> AppResult<Arc<Connection>> {
+    pub(crate) fn session(&self, id: &str) -> AppResult<Session> {
         self.sessions
             .lock()
             .unwrap()
@@ -87,15 +83,21 @@ impl AppState {
             .ok_or_else(|| AppError::NotConnected { message: "The database is not connected.".into() })
     }
 
+    /// The Firebird connection of a connected registration, for what only
+    /// Firebird has
+    pub(crate) fn firebird(&self, id: &str) -> AppResult<Arc<Connection>> {
+        Ok(self.session(id)?.firebird()?.clone())
+    }
+
     /// The connected registrations, in the explorer's order, each with its
     /// connection
-    pub(crate) fn connected(&self) -> Vec<(Registration, Arc<Connection>)> {
+    pub(crate) fn connected(&self) -> Vec<(Registration, Session)> {
         self.registered().into_iter().filter_map(|(r, conn)| conn.map(|conn| (r, conn))).collect()
     }
 
     /// Every registration, in the explorer's order, with its connection
     /// when it is connected
-    pub(crate) fn registered(&self) -> Vec<(Registration, Option<Arc<Connection>>)> {
+    pub(crate) fn registered(&self) -> Vec<(Registration, Option<Session>)> {
         let sessions = self.sessions.lock().unwrap();
         let registry = self.registry.lock().unwrap();
         registry.all().iter().map(|r| (r.clone(), sessions.get(&r.id).cloned())).collect()
@@ -107,7 +109,7 @@ impl AppState {
         if let Some(found) = self.monitors.lock().unwrap().get(id) {
             return Ok(found.clone());
         }
-        let main = self.session(id)?;
+        let main = self.firebird(id)?;
         let own = main.query("select current_connection from rdb$database", vec![])?.rows[0][0].as_i64().unwrap_or(0);
         let monitor = (Arc::new(Connection::open(&self.params(id)?)?), own);
         // Asked twice at once, the first one opened is the one kept
@@ -119,19 +121,13 @@ impl AppState {
         self.monitors.lock().unwrap().remove(id);
     }
 
-    /// How a connected registration reaches its server
+    /// How a connected Firebird registration reaches its server
     pub(crate) fn params(&self, id: &str) -> AppResult<ConnectParams> {
-        self.params
-            .lock()
-            .unwrap()
-            .get(id)
-            .cloned()
-            .ok_or_else(|| AppError::NotConnected { message: "The database is not connected.".into() })
+        Ok(self.session(id)?.firebird_params()?.clone())
     }
 
     fn forget(&self, id: &str) {
         self.sessions.lock().unwrap().remove(id);
-        self.params.lock().unwrap().remove(id);
         self.monitors.lock().unwrap().remove(id);
         self.results.close_session(id);
     }
@@ -153,7 +149,7 @@ pub struct RegistrationView {
     #[serde(flatten)]
     registration: Registration,
     /// Set when connected
-    server: Option<ServerInfo>,
+    server: Option<ServerView>,
 }
 
 /// One kind of object in the explorer tree
@@ -182,7 +178,7 @@ pub fn list_registrations(state: State<'_, AppState>) -> Vec<RegistrationView> {
         .iter()
         .map(|r| RegistrationView {
             registration: r.clone(),
-            server: sessions.get(&r.id).map(|c| c.info().clone()),
+            server: sessions.get(&r.id).map(Session::view),
         })
         .collect()
 }
@@ -216,8 +212,8 @@ pub async fn save_registration(
 /// The password a registration connects with: its open session's, else
 /// the keychain's when it saves one
 fn known_password(state: &AppState, id: &str) -> AppResult<Option<String>> {
-    if let Ok(params) = state.params(id) {
-        return Ok(Some(params.password));
+    if let Ok(session) = state.session(id) {
+        return Ok(Some(session.password().to_string()));
     }
     let saves = state.registry.lock().unwrap().get(id).is_ok_and(|r| r.save_password);
     if saves {
@@ -265,7 +261,7 @@ pub async fn test_connection(
     registration: Registration,
     password: Option<String>,
     password_of: Option<String>,
-) -> AppResult<ServerInfo> {
+) -> AppResult<ServerView> {
     blocking(app, move |state| {
         let password = match (password, &password_of) {
             (Some(p), _) => p,
@@ -273,8 +269,7 @@ pub async fn test_connection(
             (None, None) if !registration.id.is_empty() => secrets::get(&registration.id)?.unwrap_or_default(),
             (None, None) => String::new(),
         };
-        let conn = open(&registration, password)?;
-        Ok(conn.info().clone())
+        Ok(open(&registration, password)?.view())
     })
     .await
 }
@@ -287,7 +282,7 @@ pub async fn connect(
     id: String,
     password: Option<String>,
     remember: bool,
-) -> AppResult<ServerInfo> {
+) -> AppResult<ServerView> {
     blocking(app, move |state| {
         let registration = state.registry.lock().unwrap().get(&id)?.clone();
         let given = password.is_some();
@@ -300,9 +295,7 @@ pub async fn connect(
             None => return Err(AppError::PasswordRequired { registration: registration.name }),
         };
 
-        let Engine::Firebird(settings) = &registration.engine;
-        let params = settings.connect_params(password.clone());
-        let conn = Connection::open(&params)?;
+        let session = open(&registration, password.clone())?;
         if given && remember {
             secrets::set(&id, &password)?;
             if !registration.save_password {
@@ -310,13 +303,12 @@ pub async fn connect(
                 registry.save(Registration { save_password: true, ..registration })?;
             }
         }
-        let info = conn.info().clone();
+        let view = session.view();
         // Replacing a session drops the old connection, which detaches.
         state.results.close_session(&id);
         state.forget_monitor(&id);
-        state.params.lock().unwrap().insert(id.clone(), params);
-        state.sessions.lock().unwrap().insert(id, Arc::new(conn));
-        Ok(info)
+        state.sessions.lock().unwrap().insert(id, session);
+        Ok(view)
     })
     .await
 }
@@ -331,7 +323,7 @@ pub fn disconnect(state: State<'_, AppState>, id: String) {
 #[tauri::command]
 pub async fn explorer_tree(app: AppHandle, id: String) -> AppResult<Vec<TreeKind>> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         Ok(fb_meta::counts(&conn)?
             .into_iter()
             .map(|(kind, count)| TreeKind { kind, label: kind.label(), singular: kind.singular(), count })
@@ -343,7 +335,7 @@ pub async fn explorer_tree(app: AppHandle, id: String) -> AppResult<Vec<TreeKind
 #[tauri::command]
 pub async fn object_list(app: AppHandle, id: String, kind: ObjectKind) -> AppResult<Vec<DbObject>> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         Ok(fb_meta::objects(&conn, kind)?)
     })
     .await
@@ -353,14 +345,18 @@ pub async fn object_list(app: AppHandle, id: String, kind: ObjectKind) -> AppRes
 #[tauri::command]
 pub async fn completion_catalog(app: AppHandle, id: String) -> AppResult<fb_meta::complete::Catalog> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         Ok(fb_meta::complete::catalog(&conn)?)
     })
     .await
 }
 
-pub(crate) fn open(registration: &Registration, password: String) -> AppResult<Connection> {
+pub(crate) fn open(registration: &Registration, password: String) -> AppResult<Session> {
     match &registration.engine {
-        Engine::Firebird(settings) => Ok(Connection::open(&settings.connect_params(password))?),
+        Engine::Firebird(settings) => {
+            let params = settings.connect_params(password);
+            let conn = Connection::open(&params)?;
+            Ok(Session::Firebird { conn: Arc::new(conn), params })
+        }
     }
 }

@@ -10,7 +10,7 @@ import { openDebugger } from "./debug";
 import { openDiagram } from "./diagram";
 import { closePanel, openEditor, openObject } from "./dock";
 import { t } from "./i18n";
-import { useStore, type Dialog } from "./store";
+import { can, useStore, type Dialog } from "./store";
 import { useViewers, viewerId, type Viewer } from "./viewers";
 
 export function registrationActions(id: string): (MenuItem | "separator")[] {
@@ -160,12 +160,16 @@ export function objectActions(id: string, objects: ObjectRef[]): (MenuItem | "se
       disabled: tables.length === 0 || tables.length !== objects.length,
       onSelect: () => openDiagram(id, tables),
     },
-    {
-      label: t("Debug"),
-      icon: "run",
-      disabled: one?.kind !== "procedure" && one?.kind !== "function",
-      onSelect: () => one && openDebugger(id, one.kind, one.name),
-    },
+    ...(can(id, "debugger")
+      ? [
+          {
+            label: t("Debug"),
+            icon: "run",
+            disabled: one?.kind !== "procedure" && one?.kind !== "function",
+            onSelect: () => one && openDebugger(id, one.kind, one.name),
+          } as MenuItem,
+        ]
+      : []),
     {
       label: t("Build Query"),
       icon: "sql",

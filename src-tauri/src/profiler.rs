@@ -19,7 +19,7 @@ fn five(major: u32) -> AppResult<()> {
 #[tauri::command]
 pub async fn profiler_start(app: AppHandle, id: String) -> AppResult<i64> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         five(conn.info().major)?;
         Ok(profiler::start(&conn, "N Studio")?)
     })
@@ -31,7 +31,7 @@ pub async fn profiler_start(app: AppHandle, id: String) -> AppResult<i64> {
 #[tauri::command]
 pub async fn profiler_finish(app: AppHandle, id: String, discard: bool) -> AppResult<()> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         Ok(if discard { profiler::cancel(&conn)? } else { profiler::finish(&conn)? })
     })
     .await
@@ -40,7 +40,7 @@ pub async fn profiler_finish(app: AppHandle, id: String, discard: bool) -> AppRe
 #[tauri::command]
 pub async fn profiler_sessions(app: AppHandle, id: String) -> AppResult<Vec<ProfileSession>> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         five(conn.info().major)?;
         Ok(profiler::sessions(&conn)?)
     })
@@ -50,7 +50,7 @@ pub async fn profiler_sessions(app: AppHandle, id: String) -> AppResult<Vec<Prof
 #[tauri::command]
 pub async fn profiler_report(app: AppHandle, id: String, profile: i64) -> AppResult<Profile> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         profiler::report(&conn, profile)?
             .ok_or_else(|| AppError::NotFound { message: "That profiler session is no longer there.".into() })
     })
@@ -59,5 +59,5 @@ pub async fn profiler_report(app: AppHandle, id: String, profile: i64) -> AppRes
 
 #[tauri::command]
 pub async fn profiler_delete(app: AppHandle, id: String, profile: i64) -> AppResult<()> {
-    blocking(app, move |state| Ok(profiler::delete(&*state.session(&id)?, profile)?)).await
+    blocking(app, move |state| Ok(profiler::delete(&*state.firebird(&id)?, profile)?)).await
 }

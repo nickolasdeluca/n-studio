@@ -26,7 +26,21 @@ export interface FirebirdRegistration {
 /** One per engine; Firebird is the only one so far */
 export type Registration = FirebirdRegistration;
 
+/** What a connection's engine can do; the UI hides what it cannot */
+export interface Capabilities {
+  /** A trace of the server, and what it is doing now */
+  activityMonitor: boolean;
+  /** Backup, restore, validation, statistics, users, shutdown */
+  services: boolean;
+  debugger: boolean;
+  /** Commit and rollback that keep the transaction open */
+  retaining: boolean;
+}
+
+/** A connected registration's server */
 export interface ServerInfo {
+  engine: "firebird";
+  capabilities: Capabilities;
   engine_version: string;
   major: number;
   minor: number;

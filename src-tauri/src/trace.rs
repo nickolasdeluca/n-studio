@@ -656,7 +656,7 @@ pub async fn trace_start(app: AppHandle, id: String, run: u64, options: TraceOpt
     let events = app.clone();
     blocking(app, move |state| {
         let params = state.params(&id)?;
-        let session = state.session(&id)?;
+        let session = state.firebird(&id)?;
         let info = session.info().clone();
         let database = trace_database(&session)?;
         let config = trace_config(&options, info.major, Some(&database));

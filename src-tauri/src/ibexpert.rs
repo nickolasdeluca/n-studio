@@ -274,7 +274,8 @@ fn scan(conn: &Connection, existing: &[Registration]) -> AppResult<Found> {
 #[tauri::command]
 pub async fn ibexpert_scan(app: AppHandle, source: Registration, password: String) -> AppResult<Found> {
     blocking(app, move |state| {
-        let conn = open(&source, password)?;
+        let session = open(&source, password)?;
+        let conn = session.firebird()?;
         let existing = state.registry.lock().unwrap().all().to_vec();
         scan(&conn, &existing)
     })

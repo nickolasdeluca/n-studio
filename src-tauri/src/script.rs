@@ -99,7 +99,7 @@ pub async fn script_run(
 ) -> AppResult<ScriptEnd> {
     let events = app.clone();
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         let cancel = Arc::new(AtomicBool::new(false));
         state.scripts.0.lock().unwrap().insert(run, cancel.clone());
 
@@ -151,7 +151,7 @@ pub fn script_cancel(state: State<'_, AppState>, id: String, run: u64) -> AppRes
     };
     cancel.store(true, Ordering::Relaxed);
     // A server too old to cancel still stops between statements
-    let _ = state.session(&id)?.cancel();
+    let _ = state.firebird(&id)?.cancel();
     Ok(true)
 }
 

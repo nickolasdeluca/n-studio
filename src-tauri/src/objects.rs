@@ -198,7 +198,7 @@ pub async fn object_tab(
     tab: String,
 ) -> AppResult<TabContent> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         content(&conn, kind, &name, &tab)
     })
     .await
@@ -209,7 +209,7 @@ pub async fn object_tab(
 #[tauri::command]
 pub async fn extract_metadata(app: AppHandle, id: String, objects: Vec<ObjectRef>) -> AppResult<String> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         let picked: Vec<(ObjectKind, String)> = objects.into_iter().map(|o| (o.kind, o.name)).collect();
         Ok(fb_meta::ddl::script(&extract::selection(&conn, &picked)?))
     })
@@ -222,7 +222,7 @@ pub async fn extract_metadata(app: AppHandle, id: String, objects: Vec<ObjectRef
 #[tauri::command]
 pub async fn row_editing(app: AppHandle, id: String, table: String) -> AppResult<Option<RowEditing>> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         Ok(fb_meta::table(&conn, &table).ok().and_then(|table| data::editing(&table)))
     })
     .await
@@ -233,7 +233,7 @@ pub async fn row_editing(app: AppHandle, id: String, table: String) -> AppResult
 #[tauri::command]
 pub async fn data_changes_script(app: AppHandle, id: String, table: String, changes: RowChanges) -> AppResult<String> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         let ctx = fb_meta::ddl::Context::of(conn.info());
         let statements = data::statements(&fb_meta::table(&conn, &table)?, &changes, &ctx).map_err(|e| match e {
             // What the grid sent does not fit the table: nothing went wrong with the connection
@@ -261,7 +261,7 @@ pub async fn table_inserts(
     path: Option<std::path::PathBuf>,
 ) -> AppResult<TableInserts> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         let never = std::sync::atomic::AtomicBool::new(false);
         let client = |e| match e {
             fb_core::Error::Client { message } => AppError::Invalid { message },
@@ -321,7 +321,7 @@ pub async fn object_tab_script(
     text: String,
 ) -> AppResult<String> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         let ctx = fb_meta::ddl::Context::of(conn.info());
         match tab.as_str() {
             // Already the script
@@ -337,7 +337,7 @@ pub async fn object_tab_script(
 #[tauri::command]
 pub async fn object_drop_script(app: AppHandle, id: String, kind: ObjectKind, name: String) -> AppResult<String> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         let ctx = fb_meta::ddl::Context::of(conn.info());
         Ok(fb_meta::ddl::script(&[fb_meta::change::drop(kind, &name, &ctx)]))
     })
@@ -348,7 +348,7 @@ pub async fn object_drop_script(app: AppHandle, id: String, kind: ObjectKind, na
 #[tauri::command]
 pub async fn object_template(app: AppHandle, id: String, kind: ObjectKind) -> AppResult<String> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         Ok(fb_meta::change::template(kind, &fb_meta::ddl::Context::of(conn.info())))
     })
     .await

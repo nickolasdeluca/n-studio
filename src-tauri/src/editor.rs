@@ -154,13 +154,13 @@ pub struct ResultView {
 
 #[tauri::command]
 pub async fn editor_begin(app: AppHandle, id: String, options: TxOptions) -> AppResult<TxId> {
-    blocking(app, move |state| Ok(state.session(&id)?.begin(options)?)).await
+    blocking(app, move |state| Ok(state.firebird(&id)?.begin(options)?)).await
 }
 
 #[tauri::command]
 pub async fn editor_end(app: AppHandle, id: String, tx: TxId, how: TxEnd) -> AppResult<()> {
     blocking(app, move |state| {
-        state.session(&id)?.end(tx, how)?;
+        state.firebird(&id)?.end(tx, how)?;
         if how.closes() {
             state.results.transaction_ended(&id, tx);
         }
@@ -173,14 +173,14 @@ pub async fn editor_end(app: AppHandle, id: String, tx: TxId, how: TxEnd) -> App
 /// fetch fails with "operation was cancelled". `false` when nothing ran.
 #[tauri::command]
 pub async fn editor_cancel(app: AppHandle, id: String) -> AppResult<bool> {
-    blocking(app, move |state| Ok(state.session(&id)?.cancel()?)).await
+    blocking(app, move |state| Ok(state.firebird(&id)?.cancel()?)).await
 }
 
 /// The parameters of `sql` as the server declares them, for the editor to
 /// ask their values with
 #[tauri::command]
 pub async fn editor_describe(app: AppHandle, id: String, tx: TxId, sql: String) -> AppResult<Vec<ColumnInfo>> {
-    blocking(app, move |state| Ok(state.session(&id)?.describe_params(tx, &sql)?)).await
+    blocking(app, move |state| Ok(state.firebird(&id)?.describe_params(tx, &sql)?)).await
 }
 
 /// Runs one statement in `tx`, a value for each `?` in `params` (as text,
@@ -197,7 +197,7 @@ pub async fn editor_execute(
     first: usize,
 ) -> AppResult<ExecutedView> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         let params = params.into_iter().map(|p| p.map_or(Value::Null, Value::Text)).collect();
         let executed = conn.execute(tx, &sql, params, options)?;
         if executed.ended.is_some_and(TxEnd::closes) {

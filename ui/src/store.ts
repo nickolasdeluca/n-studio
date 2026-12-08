@@ -10,6 +10,7 @@ import {
   type ObjectKind,
   type Registration,
   type RegistrationView,
+  type Capabilities,
   type ServerInfo,
   type TreeKind,
   type UpdateAvailable,
@@ -166,6 +167,12 @@ const objectsKey = (id: string, kind: ObjectKind) => `${id}:${kind}`;
 /** Everything cached for a registration's connection, dropped on disconnect */
 function forget<T>(map: Record<string, T>, id: string): Record<string, T> {
   return Object.fromEntries(Object.entries(map).filter(([k]) => !k.startsWith(`${id}:`)));
+}
+
+/** Whether a connected registration's engine can do something; false
+ *  while it is not connected */
+export function can(id: string, capability: keyof Capabilities): boolean {
+  return useStore.getState().servers[id]?.capabilities[capability] ?? false;
 }
 
 export const useStore = create<State>()((set, get) => ({

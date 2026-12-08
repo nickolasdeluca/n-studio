@@ -109,7 +109,7 @@ fn read(conn: &Connection, kind: ObjectKind, name: &str) -> AppResult<(debug::Ta
 #[tauri::command]
 pub async fn debug_open(app: AppHandle, id: String, kind: ObjectKind, name: String) -> AppResult<DebugTarget> {
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         let (target, body) = read(&conn, kind, &name)?;
         let notes = body.unsupported().into_iter().map(|(at, what)| DebugNote { line: line_of(&target.source, at.start), what }).collect();
         Ok(DebugTarget {
@@ -251,7 +251,7 @@ pub async fn debug_start(
 ) -> AppResult<()> {
     let events = app.clone();
     blocking(app, move |state| {
-        let conn = state.session(&id)?;
+        let conn = state.firebird(&id)?;
         let (target, body) = read(&conn, kind, &name)?;
         let (commands, receiver) = channel();
         let breakpoints = Arc::new(Mutex::new(breakpoints.into_iter().collect::<HashSet<_>>()));
