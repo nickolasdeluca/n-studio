@@ -17,11 +17,10 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
-import { syntaxTree } from "@codemirror/language";
+import { syntaxTree, type Language } from "@codemirror/language";
 import { EditorState, Prec, StateEffect, StateField, type Extension, type Transaction, type TransactionSpec } from "@codemirror/state";
 import { Decoration, EditorView, keymap, ViewPlugin, type Command, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { api, type CatalogRelation, type CompletionCatalog, type DiagramReference, type ObjectKind, type Word } from "./api";
-import { firebirdDialect } from "./firebird";
 import { t } from "./i18n";
 import { blanked, joinsFor, qualifier, sources, statementAt, stored, type Fold, type Source } from "./sqlScope";
 import { engineOf, useStore } from "./store";
@@ -72,6 +71,10 @@ const KINDS: Record<string, string> = {
   generator: t("Generator"),
   exception: t("Exception"),
   domain: t("Domain"),
+  materialized_view: t("Materialized View"),
+  sequence: t("Sequence"),
+  schema: t("Schema"),
+  extension: t("Extension"),
   keyword: t("Keyword"),
   type: t("Type"),
   variable: t("Built-in"),
@@ -624,9 +627,10 @@ export const completionList: Extension = [followCursor, multiple, autocompletion
   ],
 })];
 
-/** Completes the names of the database `registration` says the editor is on */
-export function catalogCompletion(registration: () => string | undefined): Extension {
-  return firebirdDialect.language.data.of({
+/** Completes the names of the database `registration` says the editor is
+ *  on, in `language`: the SQL of that database's engine */
+export function catalogCompletion(registration: () => string | undefined, language: Language): Extension {
+  return language.data.of({
     autocomplete: (context: CompletionContext) => complete(context, registration()),
   });
 }

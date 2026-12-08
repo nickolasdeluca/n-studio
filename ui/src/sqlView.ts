@@ -3,7 +3,7 @@
 // catalog of the database the view is on.
 import { closeBrackets, closeBracketsKeymap, completionKeymap, startCompletion } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, indentOnInput } from "@codemirror/language";
+import { bracketMatching, indentOnInput, type LanguageSupport } from "@codemirror/language";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
@@ -29,6 +29,11 @@ function openOnDoubleClick(registration: () => string | undefined | null): Exten
   });
 }
 
+/** The SQL of a registration's engine, as the editor reads and completes it */
+export function sqlLanguage(registration: string | null | undefined): LanguageSupport {
+  return engineOf(registration) === "postgres" ? postgresSql : firebirdSql;
+}
+
 /** `registration` is the database completion reads the catalog of, and
  *  double-clicked names are opened in, when there is one */
 export function sqlExtensions(registration: () => string | undefined | null): Extension[] {
@@ -44,8 +49,8 @@ export function sqlExtensions(registration: () => string | undefined | null): Ex
     completionList,
     highlightSelectionMatches(),
     // A registration keeps its engine, so a view keeps its dialect
-    engineOf(registration()) === "postgres" ? postgresSql : firebirdSql,
-    catalogCompletion(() => registration() ?? undefined),
+    sqlLanguage(registration()),
+    catalogCompletion(() => registration() ?? undefined, sqlLanguage(registration()).language),
     openOnDoubleClick(registration),
     objectLinks(registration),
     editorLook,
