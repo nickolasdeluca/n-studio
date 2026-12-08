@@ -10,7 +10,6 @@
 //! costs a full network latency on a remote server.
 
 use fb_core::{Connection, Error, Result, ServerInfo, Value};
-use serde::{Deserialize, Serialize};
 
 pub mod change;
 pub mod compare;
@@ -47,79 +46,7 @@ pub use table::{
 };
 pub use types::DataType;
 
-/// The kinds of object the explorer shows, in its order
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ObjectKind {
-    Domain,
-    Table,
-    View,
-    Procedure,
-    /// Stored (PSQL) functions, Firebird 3 and later
-    Function,
-    /// Firebird 3 and later
-    Package,
-    Trigger,
-    Generator,
-    Exception,
-    /// External functions declared with DECLARE EXTERNAL FUNCTION
-    Udf,
-    Role,
-    Index,
-}
-
-impl ObjectKind {
-    pub const ALL: [ObjectKind; 12] = [
-        ObjectKind::Domain,
-        ObjectKind::Table,
-        ObjectKind::View,
-        ObjectKind::Procedure,
-        ObjectKind::Function,
-        ObjectKind::Package,
-        ObjectKind::Trigger,
-        ObjectKind::Generator,
-        ObjectKind::Exception,
-        ObjectKind::Udf,
-        ObjectKind::Role,
-        ObjectKind::Index,
-    ];
-
-    /// One of the kind, as a title or a menu names it
-    pub fn singular(self) -> &'static str {
-        match self {
-            ObjectKind::Domain => "Domain",
-            ObjectKind::Table => "Table",
-            ObjectKind::View => "View",
-            ObjectKind::Procedure => "Procedure",
-            ObjectKind::Function => "Function",
-            ObjectKind::Package => "Package",
-            ObjectKind::Trigger => "Trigger",
-            ObjectKind::Generator => "Generator",
-            ObjectKind::Exception => "Exception",
-            ObjectKind::Udf => "UDF",
-            ObjectKind::Role => "Role",
-            ObjectKind::Index => "Index",
-        }
-    }
-
-    /// The explorer's heading for the kind, as IBExpert names it
-    pub fn label(self) -> &'static str {
-        match self {
-            ObjectKind::Domain => "Domains",
-            ObjectKind::Table => "Tables",
-            ObjectKind::View => "Views",
-            ObjectKind::Procedure => "Procedures",
-            ObjectKind::Function => "Functions",
-            ObjectKind::Package => "Packages",
-            ObjectKind::Trigger => "Triggers",
-            ObjectKind::Generator => "Generators",
-            ObjectKind::Exception => "Exceptions",
-            ObjectKind::Udf => "UDFs",
-            ObjectKind::Role => "Roles",
-            ObjectKind::Index => "Indices",
-        }
-    }
-}
+pub use db_types::{DbObject, ObjectKind};
 
 /// Which catalog layout a database has
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,7 +68,7 @@ impl Generation {
 
     /// The kinds this generation has, in explorer order
     pub fn kinds(self) -> impl Iterator<Item = ObjectKind> {
-        ObjectKind::ALL.into_iter().filter(move |k| self.source(*k).is_some())
+        ObjectKind::FIREBIRD.into_iter().filter(move |k| self.source(*k).is_some())
     }
 
     fn source(self, kind: ObjectKind) -> Option<Source> {
@@ -192,6 +119,7 @@ impl Generation {
             (Udf, Fb3) => source("rdb$functions", "rdb$function_name", None, "o.rdb$legacy_flag = 1"),
             (Role, _) => source("rdb$roles", "rdb$role_name", None, ""),
             (Index, _) => source("rdb$indices", "rdb$index_name", Some("rdb$relation_name"), ""),
+            (MaterializedView | Sequence | Type | Schema | Extension, _) => return None,
         })
     }
 }
@@ -202,16 +130,6 @@ struct Source {
     /// The table a trigger or an index belongs to
     parent: Option<&'static str>,
     filter: String,
-}
-
-/// One object, as the explorer lists it
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DbObject {
-    pub name: String,
-    /// The table it belongs to, for triggers and indices
-    pub parent: Option<String>,
-    /// The start of its COMMENT ON text
-    pub description: Option<String>,
 }
 
 /// How much of a description the object list shows. Fetching whole blobs
@@ -280,6 +198,7 @@ pub fn objects(conn: &Connection, kind: ObjectKind) -> Result<Vec<DbObject>> {
                 name,
                 parent: text(row.get(1)).filter(|p| !p.is_empty()),
                 description: text(row.get(2)).filter(|d| !d.trim().is_empty()),
+                label: None,
             })
         })
         .collect()
@@ -295,7 +214,7 @@ mod tests {
         assert!(!fb2.contains(&ObjectKind::Function));
         assert!(!fb2.contains(&ObjectKind::Package));
         assert!(fb2.contains(&ObjectKind::Udf));
-        assert_eq!(Generation::Fb3.kinds().count(), ObjectKind::ALL.len());
+        assert_eq!(Generation::Fb3.kinds().count(), ObjectKind::FIREBIRD.len());
     }
 
     #[test]

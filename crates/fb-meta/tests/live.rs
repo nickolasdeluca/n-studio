@@ -82,7 +82,7 @@ fn the_fixture_lists_what_it_seeded() {
     assert_eq!(names(&list(ObjectKind::Exception)), ["E_FIXTURE"]);
     assert_eq!(
         list(ObjectKind::Trigger),
-        [DbObject { name: "TIPOS_BI".into(), parent: Some("TIPOS".into()), description: None }]
+        [DbObject { name: "TIPOS_BI".into(), parent: Some("TIPOS".into()), description: None, label: None }]
     );
     let indices = list(ObjectKind::Index);
     let idx = indices.iter().find(|o| o.name == "IDX_BULK_NOME").expect("IDX_BULK_NOME");

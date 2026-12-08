@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if let Some(arg) = std::env::args().nth(1) {
-        let kind = ObjectKind::ALL
+        let kind = ObjectKind::FIREBIRD
             .into_iter()
             .find(|k| format!("{k:?}").eq_ignore_ascii_case(&arg))
             .ok_or_else(|| format!("unknown kind {arg:?}"))?;

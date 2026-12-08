@@ -46,6 +46,10 @@ fn object_statements(conn: &Connection, kind: ObjectKind, name: &str) -> Result<
         ObjectKind::Generator => ddl::generator(&object::generator(conn, name)?, &ctx),
         ObjectKind::Exception => ddl::exception(&object::exception(conn, name)?, &ctx),
         ObjectKind::Role => ddl::role(&object::role(conn, name)?, &ctx),
+        ObjectKind::Sequence => ddl::generator(&object::generator(conn, name)?, &ctx),
+        ObjectKind::MaterializedView | ObjectKind::Type | ObjectKind::Schema | ObjectKind::Extension => {
+            return Err(fb_core::Error::Client { message: format!("Firebird has no {}.", kind.label().to_lowercase()) });
+        }
     })
 }
 

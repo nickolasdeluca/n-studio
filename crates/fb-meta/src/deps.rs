@@ -121,6 +121,12 @@ fn codes(kind: ObjectKind) -> (&'static [i64], &'static [i64]) {
         ObjectKind::Index => (&[INDEX], &[EXPRESSION_INDEX]),
         ObjectKind::Generator => (&[GENERATOR], &[]),
         ObjectKind::Role => (&[], &[]),
+        // PostgreSQL's kinds, which no Firebird database has
+        ObjectKind::MaterializedView
+        | ObjectKind::Sequence
+        | ObjectKind::Type
+        | ObjectKind::Schema
+        | ObjectKind::Extension => (&[], &[]),
     }
 }
 

@@ -144,6 +144,12 @@ pub fn object_types(kind: ObjectKind) -> &'static [i64] {
         ObjectKind::Exception => &[7],
         ObjectKind::Role => &[ROLE],
         ObjectKind::Domain | ObjectKind::Trigger | ObjectKind::Udf | ObjectKind::Index => &[],
+        // PostgreSQL's kinds, which no Firebird database has
+        ObjectKind::MaterializedView
+        | ObjectKind::Sequence
+        | ObjectKind::Type
+        | ObjectKind::Schema
+        | ObjectKind::Extension => &[],
     }
 }
 

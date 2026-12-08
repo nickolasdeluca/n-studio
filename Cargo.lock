@@ -1993,6 +1993,7 @@ dependencies = [
 name = "fb-meta"
 version = "0.8.2"
 dependencies = [
+ "db-types",
  "fb-core",
  "fb-sql",
  "serde",

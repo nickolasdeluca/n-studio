@@ -22,6 +22,12 @@ fn keyword(kind: ObjectKind) -> &'static str {
         ObjectKind::Udf => "EXTERNAL FUNCTION",
         ObjectKind::Role => "ROLE",
         ObjectKind::Index => "INDEX",
+        // PostgreSQL's kinds, which no Firebird database has
+        ObjectKind::MaterializedView => "MATERIALIZED VIEW",
+        ObjectKind::Sequence => "SEQUENCE",
+        ObjectKind::Type => "TYPE",
+        ObjectKind::Schema => "SCHEMA",
+        ObjectKind::Extension => "EXTENSION",
     }
 }
 
@@ -77,6 +83,11 @@ pub fn template(kind: ObjectKind, ctx: &Context) -> String {
         ),
         ObjectKind::Role => Statement::plain("CREATE ROLE NEW_ROLE"),
         ObjectKind::Index => Statement::plain("CREATE INDEX NEW_INDEX ON TABLE_NAME (COLUMN_NAME)"),
+        // A sequence is a generator; the other kinds are PostgreSQL's
+        ObjectKind::Sequence => Statement::plain("CREATE SEQUENCE NEW_GENERATOR"),
+        ObjectKind::MaterializedView | ObjectKind::Type | ObjectKind::Schema | ObjectKind::Extension => {
+            return format!("-- Firebird has no {}\n", kind.label().to_lowercase());
+        }
     };
     // Dialect 1 has no quoted names to care about; the names above need none
     let _ = ctx;
@@ -418,7 +429,7 @@ mod tests {
     #[test]
     fn every_kind_drops_and_has_a_template() {
         assert_eq!(drop(ObjectKind::Udf, "STRLEN", &ctx()).sql, "DROP EXTERNAL FUNCTION STRLEN");
-        for kind in ObjectKind::ALL {
+        for kind in ObjectKind::FIREBIRD {
             let script = template(kind, &ctx());
             assert!(script.ends_with(";\n") || script.ends_with("SET TERM ; ^\n"), "{kind:?}: {script}");
             // What the splitter makes of it is what the server will get
