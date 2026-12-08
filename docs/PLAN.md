@@ -737,6 +737,9 @@ What M1 does:
 - Everything Firebird-specific stays in the `fb-*` crates. A second engine gets
   its own crates beside them, and a thin dispatch layer in `src-tauri`.
 
+What PostgreSQL would take — effort by area, where parity is not possible, and
+migrating between the two with the agent — is in `docs/POSTGRES.md`.
+
 **License: MIT** (`LICENSE`). Vendored crates keep upstream's MIT notice. The
 repository is private for now; anything written into it follows `AGENTS.md`
 (no names or data from real databases).
