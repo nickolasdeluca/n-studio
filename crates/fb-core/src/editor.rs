@@ -5,148 +5,10 @@ use rsfbclient_core::{
     ibase, StmtType, TrDataAccessMode, TrIsolationLevel, TrLockResolution, TrRecordVersion, TransactionConfiguration,
 };
 use rsfbclient_rust::{ColumnDesc, DatabaseCounters, RecordCounts};
-use serde::{Deserialize, Serialize};
 
-use db_types::{ColumnInfo, ColumnKind, Value};
-
-/// An editor's transaction, by the id `Connection::begin` gave it
-pub type TxId = u64;
-/// An open result set, by the id `Connection::execute` gave it
-pub type CursorId = u64;
-
-/// The transaction isolation level, as IBExpert's TIL selector names them
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Isolation {
-    /// Sees what others commit; never waits on a newer record version
-    #[default]
-    ReadCommitted,
-    /// Read committed that waits on (or, without wait, fails at) an
-    /// uncommitted record version
-    ReadCommittedNoRecVersion,
-    /// One consistent view from the transaction's start
-    Snapshot,
-    /// Snapshot, and other transactions cannot write the tables it reads
-    SnapshotTableStability,
-}
-
-/// What a transaction does when a record it needs is locked
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
-pub enum LockWait {
-    #[default]
-    Wait,
-    NoWait,
-    Timeout {
-        seconds: u32,
-    },
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TxOptions {
-    pub isolation: Isolation,
-    pub read_only: bool,
-    pub lock_wait: LockWait,
-}
-
-impl From<TxOptions> for TransactionConfiguration {
-    fn from(o: TxOptions) -> Self {
-        TransactionConfiguration {
-            data_access: if o.read_only { TrDataAccessMode::ReadOnly } else { TrDataAccessMode::ReadWrite },
-            isolation: match o.isolation {
-                Isolation::ReadCommitted => TrIsolationLevel::ReadCommited(TrRecordVersion::RecordVersion),
-                Isolation::ReadCommittedNoRecVersion => {
-                    TrIsolationLevel::ReadCommited(TrRecordVersion::NoRecordVersion)
-                }
-                Isolation::Snapshot => TrIsolationLevel::Concurrency,
-                Isolation::SnapshotTableStability => TrIsolationLevel::Consistency,
-            },
-            lock_resolution: match o.lock_wait {
-                LockWait::Wait => TrLockResolution::Wait(None),
-                LockWait::NoWait => TrLockResolution::NoWait,
-                LockWait::Timeout { seconds } => TrLockResolution::Wait(Some(seconds)),
-            },
-        }
-    }
-}
-
-/// How a transaction ends
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TxEnd {
-    Commit,
-    /// Commits and keeps the transaction (and its cursors) open
-    CommitRetaining,
-    Rollback,
-    RollbackRetaining,
-}
-
-impl TxEnd {
-    /// Whether the transaction is over afterwards
-    pub fn closes(self) -> bool {
-        matches!(self, TxEnd::Commit | TxEnd::Rollback)
-    }
-}
-
-/// What kind of statement ran
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StatementType {
-    Select,
-    SelectForUpdate,
-    Insert,
-    Update,
-    Delete,
-    Ddl,
-    ExecProcedure,
-    SetGenerator,
-    Savepoint,
-    Commit,
-    Rollback,
-    StartTransaction,
-    Other,
-}
-
-impl StatementType {
-    /// Leaves a cursor open to fetch from
-    pub fn has_cursor(self) -> bool {
-        matches!(self, StatementType::Select | StatementType::SelectForUpdate)
-    }
-
-    /// Has an access plan to show
-    pub fn has_plan(self) -> bool {
-        matches!(
-            self,
-            StatementType::Select
-                | StatementType::SelectForUpdate
-                | StatementType::Insert
-                | StatementType::Update
-                | StatementType::Delete
-                | StatementType::ExecProcedure
-        )
-    }
-}
-
-impl From<StmtType> for StatementType {
-    fn from(t: StmtType) -> Self {
-        match t {
-            StmtType::Select => StatementType::Select,
-            StmtType::SelectForUpd => StatementType::SelectForUpdate,
-            StmtType::Insert => StatementType::Insert,
-            StmtType::Update => StatementType::Update,
-            StmtType::Delete => StatementType::Delete,
-            StmtType::Ddl => StatementType::Ddl,
-            StmtType::ExecProcedure => StatementType::ExecProcedure,
-            StmtType::SetGenerator => StatementType::SetGenerator,
-            StmtType::Savepoint => StatementType::Savepoint,
-            StmtType::Commit => StatementType::Commit,
-            StmtType::Rollback => StatementType::Rollback,
-            StmtType::StartTrans => StatementType::StartTransaction,
-            _ => StatementType::Other,
-        }
-    }
-}
+use db_types::{
+    ColumnInfo, ColumnKind, Isolation, LockWait, Performance, Records, StatementType, TablePerformance, TxOptions,
+};
 
 /// An output column as the driver describes it
 pub(crate) fn describe(c: &ColumnDesc, dialect: u32) -> ColumnInfo {
@@ -219,165 +81,114 @@ fn chars(c: &ColumnDesc) -> i64 {
     c.length as i64 / bytes_per_char
 }
 
-/// What one statement did
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Executed {
-    pub statement_type: StatementType,
-    pub columns: Vec<ColumnInfo>,
-    /// Open for a select: fetch from it, then close it
-    pub cursor: Option<CursorId>,
-    /// An EXECUTE PROCEDURE's output row
-    pub rows: Vec<Vec<Value>>,
-    pub records: Records,
-    pub plan: Option<String>,
-    /// Firebird 3+
-    pub explained_plan: Option<String>,
-    pub prepare_ms: f64,
-    pub execute_ms: f64,
-    /// A COMMIT or ROLLBACK typed in the editor ends its transaction
-    pub ended: Option<TxEnd>,
-    /// Without a cursor, the counters are final already
-    pub performance: Option<Performance>,
+/// A transaction as the driver opens it; PostgreSQL's levels are refused
+
+pub(crate) fn tx_config(o: TxOptions) -> crate::Result<TransactionConfiguration> {
+    Ok(TransactionConfiguration {
+        data_access: if o.read_only { TrDataAccessMode::ReadOnly } else { TrDataAccessMode::ReadWrite },
+        isolation: match o.isolation {
+            Isolation::ReadCommitted => TrIsolationLevel::ReadCommited(TrRecordVersion::RecordVersion),
+            Isolation::ReadCommittedNoRecVersion => {
+                TrIsolationLevel::ReadCommited(TrRecordVersion::NoRecordVersion)
+            }
+            Isolation::Snapshot => TrIsolationLevel::Concurrency,
+            Isolation::SnapshotTableStability => TrIsolationLevel::Consistency,
+            Isolation::RepeatableRead | Isolation::Serializable => {
+                return Err(crate::Error::Client {
+                    message: "Firebird has no such isolation level: pick Read Committed or Snapshot.".into(),
+                })
+            }
+        },
+        lock_resolution: match o.lock_wait {
+            LockWait::Wait => TrLockResolution::Wait(None),
+            LockWait::NoWait => TrLockResolution::NoWait,
+            LockWait::Timeout { seconds } => TrLockResolution::Wait(Some(seconds)),
+        },
+    })
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Records {
-    pub selected: i64,
-    pub inserted: i64,
-    pub updated: i64,
-    pub deleted: i64,
-}
-
-impl From<RecordCounts> for Records {
-    fn from(r: RecordCounts) -> Self {
-        Self { selected: r.selected, inserted: r.inserted, updated: r.updated, deleted: r.deleted }
+pub(crate) fn statement_type(t: StmtType) -> StatementType {
+    match t {
+        StmtType::Select => StatementType::Select,
+        StmtType::SelectForUpd => StatementType::SelectForUpdate,
+        StmtType::Insert => StatementType::Insert,
+        StmtType::Update => StatementType::Update,
+        StmtType::Delete => StatementType::Delete,
+        StmtType::Ddl => StatementType::Ddl,
+        StmtType::ExecProcedure => StatementType::ExecProcedure,
+        StmtType::SetGenerator => StatementType::SetGenerator,
+        StmtType::Savepoint => StatementType::Savepoint,
+        StmtType::Commit => StatementType::Commit,
+        StmtType::Rollback => StatementType::Rollback,
+        StmtType::StartTrans => StatementType::StartTransaction,
+        _ => StatementType::Other,
     }
 }
 
-/// A page of rows from a cursor
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Fetched {
-    pub rows: Vec<Vec<Value>>,
-    /// The cursor has no more rows (and is closed)
-    pub eof: bool,
-    pub fetch_ms: f64,
-    /// At the end, what the whole statement cost, if it ran with
-    /// `performance`
-    pub performance: Option<Performance>,
+pub(crate) fn records(r: RecordCounts) -> Records {
+    Records { selected: r.selected, inserted: r.inserted, updated: r.updated, deleted: r.deleted }
 }
 
-/// A blob's content, or as much of it as was asked for
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BlobContent {
-    /// A TEXT blob, decoded
-    pub text: Option<String>,
-    /// Any other blob
-    pub bytes: Vec<u8>,
-    /// All of it: not cut at the size asked for
-    pub complete: bool,
-}
+/// The counters' difference, as Performance Analysis shows it
 
-/// IBExpert's Performance Analysis: the attachment's counters since the
-/// statement started
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Performance {
-    pub reads: i64,
-    pub writes: i64,
-    pub fetches: i64,
-    pub marks: i64,
-    pub current_memory: i64,
-    pub max_memory: i64,
-    pub buffers: i64,
-    pub page_size: i64,
-    pub tables: Vec<TablePerformance>,
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TablePerformance {
-    pub table: String,
-    pub indexed_reads: i64,
-    pub non_indexed_reads: i64,
-    pub inserts: i64,
-    pub updates: i64,
-    pub deletes: i64,
-    pub backouts: i64,
-    pub purges: i64,
-    pub expunges: i64,
-}
-
-impl Performance {
-    pub(crate) fn between(
-        before: &DatabaseCounters,
-        after: &DatabaseCounters,
-        table_name: impl Fn(u16) -> String,
-    ) -> Self {
-        let d = after.since(before);
-        let mut tables: Vec<TablePerformance> = d
-            .tables
-            .iter()
-            .map(|(id, t)| TablePerformance {
-                table: table_name(*id),
-                indexed_reads: t.idx_reads,
-                non_indexed_reads: t.seq_reads,
-                inserts: t.inserts,
-                updates: t.updates,
-                deletes: t.deletes,
-                backouts: t.backouts,
-                purges: t.purges,
-                expunges: t.expunges,
-            })
-            .filter(|t| {
-                t.indexed_reads
-                    + t.non_indexed_reads
-                    + t.inserts
-                    + t.updates
-                    + t.deletes
-                    + t.backouts
-                    + t.purges
-                    + t.expunges
-                    != 0
-            })
-            .collect();
-        tables.sort_by(|a, b| a.table.cmp(&b.table));
-        Self {
-            reads: d.reads,
-            writes: d.writes,
-            fetches: d.fetches,
-            marks: d.marks,
-            // Memory is a level, not a counter: the latest reading
-            current_memory: after.current_memory,
-            max_memory: after.max_memory,
-            buffers: after.num_buffers,
-            page_size: after.page_size,
-            tables,
-        }
-    }
-}
-
-/// How `execute` should go
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExecuteOptions {
-    /// Ask for the plans: one more round trip
-    pub plan: bool,
-    /// Snapshot the counters before, for `performance`: one more round trip
-    /// before and one for each reading
-    pub performance: bool,
-}
-
-impl Default for ExecuteOptions {
-    fn default() -> Self {
-        Self { plan: true, performance: true }
+pub(crate) fn performance_between(
+    before: &DatabaseCounters,
+    after: &DatabaseCounters,
+    table_name: impl Fn(u16) -> String,
+) -> Performance {
+    let d = after.since(before);
+    let mut tables: Vec<TablePerformance> = d
+        .tables
+        .iter()
+        .map(|(id, t)| TablePerformance {
+            table: table_name(*id),
+            indexed_reads: t.idx_reads,
+            non_indexed_reads: t.seq_reads,
+            inserts: t.inserts,
+            updates: t.updates,
+            deletes: t.deletes,
+            backouts: t.backouts,
+            purges: t.purges,
+            expunges: t.expunges,
+        })
+        .filter(|t| {
+            t.indexed_reads
+                + t.non_indexed_reads
+                + t.inserts
+                + t.updates
+                + t.deletes
+                + t.backouts
+                + t.purges
+                + t.expunges
+                != 0
+        })
+        .collect();
+    tables.sort_by(|a, b| a.table.cmp(&b.table));
+    Performance {
+        reads: d.reads,
+        writes: d.writes,
+        fetches: d.fetches,
+        marks: d.marks,
+        // Memory is a level, not a counter: the latest reading
+        current_memory: after.current_memory,
+        max_memory: after.max_memory,
+        buffers: after.num_buffers,
+        page_size: after.page_size,
+        tables,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn postgres_isolation_levels_are_refused() {
+        for isolation in [Isolation::RepeatableRead, Isolation::Serializable] {
+            assert!(tx_config(TxOptions { isolation, ..Default::default() }).is_err());
+        }
+        assert!(tx_config(TxOptions::default()).is_ok());
+    }
 
     fn col(sqltype: u32, subtype: i16, scale: i16, length: i16) -> ColumnDesc {
         ColumnDesc {

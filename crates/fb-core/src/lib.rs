@@ -16,10 +16,6 @@ mod trace;
 mod value;
 
 pub use connection::{Connection, QueryResult, ServerInfo};
-pub use editor::{
-    BlobContent, CursorId, ExecuteOptions, Executed, Fetched, Isolation, LockWait,
-    Performance, Records, StatementType, TablePerformance, TxEnd, TxId, TxOptions,
-};
 pub use error::{Error, Result};
 pub use executive::{
     run_executive, Connector, Picks, Rows, RunOptions, RunOutcome, RunStep, RunSummary, Target, Within, DEEPEST_INPUT,
@@ -35,4 +31,7 @@ pub use trace::{
     TraceReader,
 };
 pub use params::{charset_names, decode_as, split_database, AuthPlugin, ConnectParams, Dialect};
-pub use db_types::{ColumnInfo, ColumnKind, Decimal, Value};
+pub use db_types::{
+    BlobContent, ColumnInfo, ColumnKind, CursorId, Decimal, ExecuteOptions, Executed, Fetched, Isolation, LockWait,
+    Performance, Records, StatementType, TablePerformance, TxEnd, TxId, TxOptions, Value,
+};
